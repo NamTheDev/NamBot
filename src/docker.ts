@@ -1,0 +1,22 @@
+import { run } from "./system";
+type Container = { Names: string; Status: string };
+type Stats = { Name: string; CPUPerc: string; MemUsage: string };
+const rows = <T>(s: string): T[] => s ? s.split("\n").map(x=>JSON.parse(x) as T) : [];
+export async function dockerStatus() {
+  const containers = rows<Container>(await run("docker","ps","-a","--format","{{json .}}"));
+  const stats = rows<Stats>(await run("docker","stats","--no-stream","--format","{{json .}}"));
+  return containers.map(c=>{ const s=stats.find(x=>x.Name===c.Names); return c.Names+" — "+c.Status+(s ? "\nCPU "+s.CPUPerc+" | RAM "+s.MemUsage : ""); }).join("\n\n") || "No containers.";
+}
+let busy = false;
+export async function toggleMinecraft() {
+  if (busy) return "Minecraft operation already in progress.";
+  busy = true;
+  try {
+    const state = await run("docker","inspect","--format","{{.State.Status}}","minecraft-server");
+    if (state !== "running" && state !== "exited" && state !== "created") return "Minecraft is in state "+state+"; no action taken.";
+    const stop = state === "running";
+    await run("docker", ...(stop ? ["stop","--time","30","minecraft-server"] : ["start","minecraft-server"]));
+    const after = await run("docker","inspect","--format","{{.State.Status}}","minecraft-server");
+    return "Minecraft container: "+after+(after==="running" ? " (game may still be loading)" : "");
+  } finally { busy = false; }
+}
