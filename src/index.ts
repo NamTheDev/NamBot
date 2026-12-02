@@ -1,6 +1,5 @@
 import { log } from "./logger";
-import { ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
-import { isPrivate } from "./visibility";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
@@ -40,7 +39,7 @@ client.once(Events.ClientReady, async c=>{
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nGuild-only installations are public; user installations and ambiguous contexts are private.";
+const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nResponses are private. Reveal publishes the exact result to the channel.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -52,20 +51,37 @@ async function combinedStatus() {
   return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
 }
 const mentions = {parse: [] as []};
+const reveals = new Map<string,{title:string;parts:string[];expires:number;channel:string;user:string}>();
+const cleanup = setInterval(()=>{for(const [key,value] of reveals) if(value.expires < Date.now()) reveals.delete(key);},60000);
+cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
-  if (!i.isChatInputCommand()) return;
-  if(!["status","mc","help"].includes(i.commandName)) return;
+  if (!i.isChatInputCommand() && !i.isButton()) return;
+  if (i.isButton() && !i.customId.startsWith("reveal:")) return;
+  if(i.isChatInputCommand() && !["status","mc","help"].includes(i.commandName)) return;
   const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall] === owner;
   if (i.user.id !== owner || (i.guildId !== guild && !personal)) {
     log("warn", "authorization_denied");
     await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral}).catch(()=>{});
     return;
   }
+  if (i.isButton()) {
+    const entry = reveals.get(i.customId);
+    if (!entry || entry.expires < Date.now() || entry.channel !== i.channelId || entry.user !== i.user.id) {
+      await i.reply({content:"Reveal expired. Run the command again.",flags:MessageFlags.Ephemeral}).catch(()=>{});
+      return;
+    }
+    reveals.delete(i.customId);
+    try {
+      await i.reply({embeds:[new EmbedBuilder().setTitle(entry.title).setDescription(entry.parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
+      for (const part of entry.parts.slice(1)) await i.followUp({content:part,allowedMentions:mentions});
+      log("info","result_revealed");
+    } catch { log("warn","reveal_failed"); if (!i.replied) await i.reply({content:"Unable to publish in this channel.",flags:MessageFlags.Ephemeral}).catch(()=>{}); }
+    return;
+  }
   const started = performance.now();
   let command = i.commandName;
   try {
-    const ephemeral = isPrivate(i.guildId, i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall], i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall]);
-    await i.deferReply(ephemeral ? {flags:MessageFlags.Ephemeral} : {});
+    await i.deferReply({flags:MessageFlags.Ephemeral});
     const kind = (i.commandName==="status" ? i.options.getSubcommand() : i.commandName) as CommandKind;
     if (!["mc","help","server","minecraft","bot"].includes(kind)) { await i.editReply("Command updated. Use /help."); return; }
     command = i.commandName === "status" ? "status " + kind : i.commandName;
@@ -73,8 +89,12 @@ client.on(Events.InteractionCreate, async i=>{
     const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help : kind==="server" ? await combinedStatus() : kind==="minecraft" ? await minecraftStatus() : botStatus();
     const title = {mc:"Minecraft",help:"NamBot guide",server:"Homeserver status",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
     const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
-    await i.editReply({embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
-    for(const part of parts.slice(1)) await i.followUp({content:part,...(ephemeral ? {flags:MessageFlags.Ephemeral} : {}),allowedMentions:mentions});
+    const key = "reveal:"+crypto.randomUUID();
+    if(reveals.size >= 100) reveals.delete(reveals.keys().next().value!);
+    reveals.set(key,{title,parts,expires:Date.now()+15*60*1000,channel:i.channelId,user:i.user.id});
+    const button = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(key).setLabel("Reveal").setEmoji("👁️").setStyle(ButtonStyle.Secondary));
+    await i.editReply({components:[button],embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
+    for(const part of parts.slice(1)) await i.followUp({content:part,flags:MessageFlags.Ephemeral,allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
     log("error", "command_failed", {command, duration_ms: Math.round(performance.now()-started)});

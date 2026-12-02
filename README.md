@@ -22,7 +22,7 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 - `/mc`: start or gracefully stop the existing minecraft-server container.
 - `/help`: display the command guide.
 
-Guild-only installed commands publish full details in the channel. User-installed commands, DMs and ambiguous dual-install contexts remain private. No visibility toggle.
+All commands reply privately. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed.
 
 Only the configured owner can execute commands. Commands may also work with owner-authorized User Install outside the configured guild. The process requires Docker access; Docker group membership is effectively root-equivalent. Never expose arbitrary shell commands through Discord.
 
