@@ -26,6 +26,10 @@ All commands reply privately. Only status commands offer Reveal. The owner can p
 
 Only the configured owner can execute commands. Commands may also work with owner-authorized User Install outside the configured guild. The process requires Docker access; Docker group membership is effectively root-equivalent. Never expose arbitrary shell commands through Discord.
 
+## Presence
+
+NamBot explicitly advertises Online with a randomly rotating humorous Watching activity every ten minutes. Activities are curated locally, without external APIs. Discord client display may differ from actual gateway connectivity.
+
 ## Development conventions
 
 Commit messages must follow [commit_message_format.txt](commit_message_format.txt). GitHub Actions validate AI disclosure formatting and newly introduced commit messages on push and pull request.

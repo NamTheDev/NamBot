@@ -1,5 +1,6 @@
+import { nextActivity } from "./presence";
 import { log } from "./logger";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { ActivityType, ActionRowBuilder, ButtonBuilder, ButtonStyle, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
@@ -15,7 +16,16 @@ const commands = [
   new SlashCommandBuilder().setName("mc").setDescription("Start Minecraft if stopped, or gracefully stop it if running"),
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+let activity: string = nextActivity();
+const client = new Client({ intents: [GatewayIntentBits.Guilds], presence:{status:"online",activities:[{name:activity,type:ActivityType.Watching}]} });
+function rotatePresence() {
+  if (!client.isReady()) return;
+  activity = nextActivity(activity);
+  client.user.setPresence({status:"online",activities:[{name:activity,type:ActivityType.Watching}]});
+  log("info","presence_updated");
+}
+const presenceTimer = setInterval(rotatePresence, 10*60*1000);
+presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
@@ -36,6 +46,7 @@ client.once(Events.ClientReady, async c=>{
         await target.commands.create(local);
       }
     }
+    rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
