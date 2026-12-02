@@ -37,3 +37,7 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 ## Checks
 
 `bun run check` and `bun test`. Live status tests do not change containers. Minecraft toggle and Discord registration require separate integration testing.
+
+### Automated verification
+
+Run `bun run check` and `bun run test` for TypeScript and isolated unit tests. GitHub Actions runs both on pushes and pull requests without Discord credentials or live Docker access. Run `bun run test:integration` on the Homeserver for read-only host and Docker checks. Integration tests never toggle Minecraft.

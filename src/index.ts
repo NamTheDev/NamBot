@@ -1,3 +1,5 @@
+import { authorized } from "./auth";
+import { RevealStore } from "./reveal";
 import { nextActivity } from "./presence";
 import { log } from "./logger";
 import { ActivityType, ActionRowBuilder, ButtonBuilder, ButtonStyle, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
@@ -62,26 +64,25 @@ async function combinedStatus() {
   return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
 }
 const mentions = {parse: [] as []};
-const reveals = new Map<string,{title:string;parts:string[];expires:number;channel:string;user:string}>();
-const cleanup = setInterval(()=>{for(const [key,value] of reveals) if(value.expires < Date.now()) reveals.delete(key);},60000);
+const reveals = new RevealStore();
+const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
   if(i.isChatInputCommand() && !["status","mc","help"].includes(i.commandName)) return;
-  const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall] === owner;
-  if (i.user.id !== owner || (i.guildId !== guild && !personal)) {
+  const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
+  if (!authorized(i.user.id,i.guildId,personal,owner,guild)) {
     log("warn", "authorization_denied");
     await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral}).catch(()=>{});
     return;
   }
   if (i.isButton()) {
-    const entry = reveals.get(i.customId);
-    if (!entry || entry.expires < Date.now() || entry.channel !== i.channelId || entry.user !== i.user.id) {
+    const entry = reveals.take(i.customId,i.channelId,i.user.id);
+    if (!entry) {
       await i.reply({content:"Reveal expired. Run the command again.",flags:MessageFlags.Ephemeral}).catch(()=>{});
       return;
     }
-    reveals.delete(i.customId);
     try {
       await i.reply({embeds:[new EmbedBuilder().setTitle(entry.title).setDescription(entry.parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
       for (const part of entry.parts.slice(1)) await i.followUp({content:part,allowedMentions:mentions});
@@ -102,9 +103,7 @@ client.on(Events.InteractionCreate, async i=>{
     const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
     const components: ActionRowBuilder<ButtonBuilder>[] = [];
     if (i.commandName === "status") {
-      const key = "reveal:"+crypto.randomUUID();
-      if(reveals.size >= 100) reveals.delete(reveals.keys().next().value!);
-      reveals.set(key,{title,parts,expires:Date.now()+15*60*1000,channel:i.channelId,user:i.user.id});
+      const key = reveals.add(title,parts,i.channelId,i.user.id);
       components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(key).setLabel("Reveal").setEmoji("👁️").setStyle(ButtonStyle.Secondary)));
     }
     await i.editReply({components,embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});

@@ -12,7 +12,8 @@
   },
   "scripts": {
     "start": "bun src/index.ts",
-    "test": "bun test",
-    "check": "tsc --noEmit"
+    "test": "bun test src",
+    "check": "tsc --noEmit",
+    "test:integration": "bun test tests/integration.test.ts"
   }
 }
