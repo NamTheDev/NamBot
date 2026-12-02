@@ -41,3 +41,7 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 ### Automated verification
 
 Run `bun run check` and `bun run test` for TypeScript and isolated unit tests. GitHub Actions runs both on pushes and pull requests without Discord credentials or live Docker access. Run `bun run test:integration` on the Homeserver for read-only host and Docker checks. Integration tests never toggle Minecraft.
+
+### Security
+
+Authorized commands have independent cooldowns: status 5 seconds (shared across subcommands), Minecraft toggle 10 seconds, help 1 second. Reveal remains single-use. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.

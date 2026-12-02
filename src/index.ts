@@ -1,3 +1,4 @@
+import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { RevealStore } from "./reveal";
 import { nextActivity } from "./presence";
@@ -63,6 +64,7 @@ async function combinedStatus() {
   const [host, docker] = await Promise.allSettled([serverStatus(),dockerStatus()]);
   return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
 }
+const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 const reveals = new RevealStore();
 const cleanup = setInterval(()=>reveals.cleanup(),60000);
@@ -90,6 +92,8 @@ client.on(Events.InteractionCreate, async i=>{
     } catch { log("warn","reveal_failed"); if (!i.replied) await i.reply({content:"Unable to publish in this channel.",flags:MessageFlags.Ephemeral}).catch(()=>{}); }
     return;
   }
+  const wait = cooldowns.take(i.commandName === "status" ? "status" : i.commandName);
+  if (wait > 0) { await i.reply({content:"Please wait "+Math.ceil(wait/1000)+" seconds before trying again.",flags:MessageFlags.Ephemeral}).catch(()=>{}); return; }
   const started = performance.now();
   let command = i.commandName;
   try {
