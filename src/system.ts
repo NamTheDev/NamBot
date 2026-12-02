@@ -1,5 +1,5 @@
 import { readFile, readdir, statfs } from "node:fs/promises";
-import { hostname, loadavg, uptime, cpus } from "node:os";
+import { loadavg, uptime, cpus } from "node:os";
 export async function run(...args: string[]) {
   const p = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const timer = setTimeout(() => p.kill(), 45000);
@@ -27,5 +27,5 @@ export async function serverStatus() {
     if (!zone.startsWith("thermal_zone")) continue;
     try { const base = "/sys/class/thermal/" + zone; const t = Number(await readFile(base+"/temp","utf8"))/1000; const type = (await readFile(base+"/type","utf8")).trim(); if (Number.isFinite(t)) temps.push(type+": "+t.toFixed(1)+"°C"); } catch {}
   }
-  return [hostname(), `CPU: ${(100*(1-(b.idle-a.idle)/Math.max(1,b.total-a.total))).toFixed(1)}% (${cpus().length} threads)`, `Load: ${loadavg().map(x=>x.toFixed(2)).join(" / ")}`, `RAM: ${gib(m.used)} / ${gib(m.total)}`, `Swap: ${gib(m.swapUsed)} / ${gib(m.swap)}`, `Root disk: ${gib((d.blocks-d.bfree)*d.bsize)} / ${gib(d.blocks*d.bsize)}`, `Uptime: ${Math.floor(uptime()/86400)}d ${Math.floor(uptime()/3600)%24}h ${Math.floor(uptime()/60)%60}m`, "Temperature: "+(temps.join(", ") || "Unavailable")].join("\n");
+  return [ `CPU: ${(100*(1-(b.idle-a.idle)/Math.max(1,b.total-a.total))).toFixed(1)}% (${cpus().length} threads)`, `Load: ${loadavg().map(x=>x.toFixed(2)).join(" / ")}`, `RAM: ${gib(m.used)} / ${gib(m.total)}`, `Swap: ${gib(m.swapUsed)} / ${gib(m.swap)}`, `Root disk: ${gib((d.blocks-d.bfree)*d.bsize)} / ${gib(d.blocks*d.bsize)}`, `Uptime: ${Math.floor(uptime()/86400)}d ${Math.floor(uptime()/3600)%24}h ${Math.floor(uptime()/60)%60}m`, "Temperature: "+(temps.join(", ") || "Unavailable")].join("\n");
 }

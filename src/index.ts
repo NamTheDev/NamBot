@@ -39,7 +39,7 @@ client.once(Events.ClientReady, async c=>{
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nResponses are private. Reveal publishes the exact result to the channel.";
+const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nResponses are private. Status commands offer Reveal to publish the exact health report.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -89,11 +89,14 @@ client.on(Events.InteractionCreate, async i=>{
     const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help : kind==="server" ? await combinedStatus() : kind==="minecraft" ? await minecraftStatus() : botStatus();
     const title = {mc:"Minecraft",help:"NamBot guide",server:"Homeserver status",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
     const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
-    const key = "reveal:"+crypto.randomUUID();
-    if(reveals.size >= 100) reveals.delete(reveals.keys().next().value!);
-    reveals.set(key,{title,parts,expires:Date.now()+15*60*1000,channel:i.channelId,user:i.user.id});
-    const button = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(key).setLabel("Reveal").setEmoji("👁️").setStyle(ButtonStyle.Secondary));
-    await i.editReply({components:[button],embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
+    const components: ActionRowBuilder<ButtonBuilder>[] = [];
+    if (i.commandName === "status") {
+      const key = "reveal:"+crypto.randomUUID();
+      if(reveals.size >= 100) reveals.delete(reveals.keys().next().value!);
+      reveals.set(key,{title,parts,expires:Date.now()+15*60*1000,channel:i.channelId,user:i.user.id});
+      components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(key).setLabel("Reveal").setEmoji("👁️").setStyle(ButtonStyle.Secondary)));
+    }
+    await i.editReply({components,embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
     for(const part of parts.slice(1)) await i.followUp({content:part,flags:MessageFlags.Ephemeral,allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
