@@ -1,16 +1,18 @@
 import { log } from "./logger";
 import { ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { isPrivate } from "./visibility";
 import { serverStatus } from "./system";
-import { dockerStatus, toggleMinecraft } from "./docker";
-type ShareKind = "mc" | "help" | "server" | "docker";
+import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
+type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
 const owner = Bun.env.DISCORD_OWNER_ID;
 const guild = Bun.env.DISCORD_GUILD_ID;
 if (!token || !owner || !/^\d{17,20}$/.test(owner) || !guild || !/^\d{17,20}$/.test(guild)) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN, DISCORD_OWNER_ID and DISCORD_GUILD_ID."); }
 const commands = [
-  new SlashCommandBuilder().setName("status").setDescription("Check homeserver resources or Docker containers")
-    .addSubcommand(c=>c.setName("server").setDescription("CPU, RAM, disk, temperature and uptime"))
-    .addSubcommand(c=>c.setName("docker").setDescription("Container health, running state, CPU and memory")),
+  new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
+    .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
+    .addSubcommand(c=>c.setName("minecraft").setDescription("Minecraft container health and resource usage"))
+    .addSubcommand(c=>c.setName("bot").setDescription("NamBot uptime, latency and process resources")),
   new SlashCommandBuilder().setName("mc").setDescription("Start Minecraft if stopped, or gracefully stop it if running"),
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
@@ -38,7 +40,17 @@ client.once(Events.ClientReady, async c=>{
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status server** — Inspect CPU, RAM, disk and uptime.\n**/status docker** — Inspect containers and resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nAll responses are private.";
+const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nGuild-only installations are public; user installations and ambiguous contexts are private.";
+function botStatus() {
+  const m = process.memoryUsage();
+  const cpu = process.cpuUsage();
+  const up = process.uptime();
+  return ["State: Online", "Uptime: "+Math.floor(up/3600)+"h "+Math.floor(up/60)%60+"m "+Math.floor(up)%60+"s", "Gateway latency: "+(client.ws.ping < 0 ? "Unavailable" : client.ws.ping+" ms"), "Process RAM (RSS): "+(m.rss/1024**2).toFixed(1)+" MiB", "Heap used: "+(m.heapUsed/1024**2).toFixed(1)+" MiB", "CPU time: "+((cpu.user+cpu.system)/1e6).toFixed(2)+" s", "Bun: "+Bun.version].join("\n");
+}
+async function combinedStatus() {
+  const [host, docker] = await Promise.allSettled([serverStatus(),dockerStatus()]);
+  return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
+}
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand()) return;
@@ -52,15 +64,17 @@ client.on(Events.InteractionCreate, async i=>{
   const started = performance.now();
   let command = i.commandName;
   try {
-    await i.deferReply({flags:MessageFlags.Ephemeral});
-    const kind: ShareKind = i.commandName==="mc" ? "mc" : i.commandName==="help" ? "help" : i.options.getSubcommand()==="server" ? "server" : "docker";
+    const ephemeral = isPrivate(i.guildId, i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall], i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall]);
+    await i.deferReply(ephemeral ? {flags:MessageFlags.Ephemeral} : {});
+    const kind = (i.commandName==="status" ? i.options.getSubcommand() : i.commandName) as CommandKind;
+    if (!["mc","help","server","minecraft","bot"].includes(kind)) { await i.editReply("Command updated. Use /help."); return; }
     command = i.commandName === "status" ? "status " + kind : i.commandName;
     log("info", "command_started", {command});
-    const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help : kind==="server" ? await serverStatus() : await dockerStatus();
-    const title = {mc:"Minecraft",help:"NamBot guide",server:"Homeserver status",docker:"Docker status"}[kind];
+    const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help : kind==="server" ? await combinedStatus() : kind==="minecraft" ? await minecraftStatus() : botStatus();
+    const title = {mc:"Minecraft",help:"NamBot guide",server:"Homeserver status",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
     const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
     await i.editReply({embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
-    for(const part of parts.slice(1)) await i.followUp({content:part,flags:MessageFlags.Ephemeral,allowedMentions:mentions});
+    for(const part of parts.slice(1)) await i.followUp({content:part,...(ephemeral ? {flags:MessageFlags.Ephemeral} : {}),allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
     log("error", "command_failed", {command, duration_ms: Math.round(performance.now()-started)});

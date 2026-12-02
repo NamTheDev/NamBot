@@ -16,12 +16,13 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 
 ## Commands
 
-- `/status server`: CPU, memory, swap, root filesystem, uptime, temperature.
-- `/status docker`: all containers and live resource usage.
+- `/status server`: CPU, memory, swap, root filesystem, uptime, temperature, and Docker containers.
+- `/status minecraft`: Minecraft container state, health and resources.
+- `/status bot`: NamBot uptime, gateway latency and process resources.
 - `/mc`: start or gracefully stop the existing minecraft-server container.
 - `/help`: display the command guide.
 
-All responses are permanently ephemeral (private). No public sharing or visibility toggle is available.
+Guild-only installed commands publish full details in the channel. User-installed commands, DMs and ambiguous dual-install contexts remain private. No visibility toggle.
 
 Only the configured owner can execute commands. Commands may also work with owner-authorized User Install outside the configured guild. The process requires Docker access; Docker group membership is effectively root-equivalent. Never expose arbitrary shell commands through Discord.
 

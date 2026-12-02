@@ -20,3 +20,15 @@ export async function toggleMinecraft() {
     return "Minecraft container: "+after+(after==="running" ? " (game may still be loading)" : "");
   } finally { busy = false; }
 }
+
+export async function minecraftStatus() {
+  const state = JSON.parse(await run("docker","inspect","--format","{{json .State}}","minecraft-server")) as {Status:string; Health?:{Status:string}; StartedAt:string; FinishedAt:string; ExitCode:number};
+  const restart = await run("docker","inspect","--format","{{.HostConfig.RestartPolicy.Name}}","minecraft-server");
+  const lines = ["Container: minecraft-server", "State: "+state.Status, "Health: "+(state.Health?.Status ?? "Not reported"), "Restart policy: "+restart];
+  if(state.Status==="running") {
+    lines.push("Started: "+state.StartedAt);
+    const stats = rows<Stats>(await run("docker","stats","--no-stream","--format","{{json .}}","minecraft-server"))[0];
+    if(stats) lines.push("CPU: "+stats.CPUPerc, "RAM: "+stats.MemUsage);
+  } else lines.push("Exit code: "+state.ExitCode, "Last stopped: "+state.FinishedAt);
+  return lines.join("\n");
+}
