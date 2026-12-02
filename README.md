@@ -21,7 +21,9 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 - `/mc`: start or gracefully stop the existing minecraft-server container.
 - `/help`: display the command guide.
 
-Responses are private by default. The **Show** button publishes a fixed, sanitized public summary without detailed system information.
+- /ephemeral: toggle persistent response visibility.
+
+Responses are private by default. Public mode publishes fixed, sanitized summaries without detailed system information. The preference is stored locally in ignored state/preferences.json.
 
 Only the configured owner can execute commands. Commands may also work with owner-authorized User Install outside the configured guild. The process requires Docker access; Docker group membership is effectively root-equivalent. Never expose arbitrary shell commands through Discord.
 
