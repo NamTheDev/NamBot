@@ -28,7 +28,7 @@ Only the configured owner can execute commands. Commands may also work with owne
 
 ## Presence
 
-NamBot explicitly advertises Online with a randomly rotating humorous Watching activity every ten minutes. Activities are curated locally, without external APIs. Discord client display may differ from actual gateway connectivity.
+NamBot explicitly advertises Online with a randomly rotating quoted custom meme status every 15 seconds. The 100 phrases are curated locally, without external APIs; some are classic memes rather than recent trends. Discord client display may differ from actual gateway connectivity.
 
 ## Development conventions
 

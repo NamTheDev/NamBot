@@ -17,14 +17,14 @@ const commands = [
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
 let activity: string = nextActivity();
-const client = new Client({ intents: [GatewayIntentBits.Guilds], presence:{status:"online",activities:[{name:activity,type:ActivityType.Watching}]} });
+const client = new Client({ intents: [GatewayIntentBits.Guilds], presence:{status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]} });
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
-  client.user.setPresence({status:"online",activities:[{name:activity,type:ActivityType.Watching}]});
+  client.user.setPresence({status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]});
   log("info","presence_updated");
 }
-const presenceTimer = setInterval(rotatePresence, 10*60*1000);
+const presenceTimer = setInterval(rotatePresence, 15*1000);
 presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
