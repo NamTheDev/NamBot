@@ -1,0 +1,10 @@
+[Unit]
+Description=Deliver due NamBot reminders to the owner's Discord DM
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/git/repos/NamBot
+ExecStart=/usr/bin/bun src/reminder-cli.ts tick
+TimeoutStartSec=100
+UMask=0077
+NoNewPrivileges=true
