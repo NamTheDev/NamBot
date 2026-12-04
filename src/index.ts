@@ -1,3 +1,4 @@
+import { loadConfig } from "./config";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { RevealStore } from "./reveal";
@@ -8,9 +9,8 @@ import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
-const owner = Bun.env.DISCORD_OWNER_ID;
-const guild = Bun.env.DISCORD_GUILD_ID;
-if (!token || !owner || !/^\d{17,20}$/.test(owner) || !guild || !/^\d{17,20}$/.test(guild)) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN, DISCORD_OWNER_ID and DISCORD_GUILD_ID."); }
+const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
+if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
     .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
