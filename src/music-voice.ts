@@ -1,0 +1,159 @@
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import {
+  AudioPlayerStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel,
+  NoSubscriberBehavior, StreamType, VoiceConnectionStatus,
+} from "@discordjs/voice";
+import type { AudioPlayer, VoiceConnection } from "@discordjs/voice";
+import type { VoiceChannel } from "discord.js";
+import { validateTrack } from "./music-library";
+import type { Track } from "./music-library";
+import { log } from "./logger";
+
+const MAX_QUEUE = 25;
+const IDLE_MS = 30_000;
+
+export function ffmpegArgs(path: string, format: string) {
+  return ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file,pipe",
+    "-f", format, "-i", path, "-map", "0:a:0", "-map_metadata", "-1", "-vn", "-sn", "-dn",
+    "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", "96k", "-application", "audio", "-f", "opus", "pipe:1"];
+}
+
+type Session = {
+  channel: string;
+  guild: string;
+  connection: VoiceConnection;
+  player: AudioPlayer;
+  queue: Track[];
+  ready: boolean;
+  generation: number;
+  track?: Track;
+  child?: ChildProcess;
+  idle?: ReturnType<typeof setTimeout>;
+};
+
+export class MusicVoice {
+  private session?: Session;
+  constructor(private readonly root: string | undefined) {}
+  get channelId() { return this.session?.channel; }
+  get guildId() { return this.session?.guild; }
+
+  async enqueue(channel: VoiceChannel, track: Track): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
+    if (!this.root) return "unavailable";
+    let s = this.session;
+    if (s && s.channel !== channel.id) return "other-channel";
+    if (s && s.queue.length >= MAX_QUEUE) return "full";
+    if (s) {
+      s.queue.push(track);
+      if (!s.ready || s.track) return "queued";
+      return await this.advance(s) ? "started" : "unavailable";
+    }
+
+    const connection = joinVoiceChannel({
+      channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator,
+      selfDeaf: true, selfMute: false, daveEncryption: true,
+    });
+    const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+    s = { channel: channel.id, guild: channel.guild.id, connection, player, queue: [track], ready: false, generation: 0 };
+    const current = s;
+    this.session = current;
+    player.on("error", () => log("warn", "music_player_error"));
+    player.on(AudioPlayerStatus.Idle, () => {
+      if (this.session !== current) return;
+      this.clearTrack(current);
+      void this.advance(current);
+    });
+    connection.on("error", () => {
+      log("warn", "music_voice_error");
+      if (this.session === current) this.stop();
+    });
+    connection.on(VoiceConnectionStatus.Destroyed, () => {
+      if (this.session === current) this.stop();
+    });
+    connection.on(VoiceConnectionStatus.Disconnected, () => {
+      if (this.session === current) this.stop();
+    });
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
+      if (this.session !== current) return "unavailable";
+      connection.subscribe(player);
+      current.ready = true;
+      return await this.advance(current) ? "started" : "unavailable";
+    } catch {
+      log("warn", "music_voice_unavailable");
+      if (this.session === current) this.stop();
+      return "unavailable";
+    }
+  }
+
+  snapshot() {
+    const s = this.session;
+    return { current: s?.track, queue: s?.queue.slice() ?? [] };
+  }
+
+  skip() {
+    const s = this.session;
+    if (!s?.track) return false;
+    this.clearTrack(s);
+    if (!s.player.stop(true)) void this.advance(s);
+    return true;
+  }
+
+  stop() {
+    const s = this.session;
+    if (!s) return false;
+    this.session = undefined;
+    if (s.idle) clearTimeout(s.idle);
+    this.clearTrack(s);
+    s.player.stop(true);
+    if (s.connection.state.status !== VoiceConnectionStatus.Destroyed) s.connection.destroy();
+    return true;
+  }
+
+  private clearTrack(s: Session) {
+    s.generation++;
+    const child = s.child;
+    s.child = undefined;
+    s.track = undefined;
+    child?.kill("SIGKILL");
+  }
+
+  private async advance(s: Session): Promise<boolean> {
+    const root = this.root;
+    if (this.session !== s || s.track || !s.ready || !root) return false;
+    if (s.idle) clearTimeout(s.idle);
+    const track = s.queue.shift();
+    if (!track) {
+      s.idle = setTimeout(() => {
+        if (this.session === s && !s.track && !s.queue.length) this.stop();
+      }, IDLE_MS);
+      s.idle.unref();
+      return false;
+    }
+    s.track = track;
+    const generation = ++s.generation;
+    try {
+      const file = await validateTrack(root, track);
+      if (this.session !== s || s.generation !== generation) return false;
+      const child = spawn("ffmpeg", ffmpegArgs(file, track.format), { stdio: ["ignore", "pipe", "ignore"] });
+      s.child = child;
+      const fail = () => {
+        if (this.session !== s || s.generation !== generation) return;
+        log("warn", "music_transcode_failed");
+        this.clearTrack(s);
+        if (!s.player.stop(true)) void this.advance(s);
+      };
+      child.once("error", fail);
+      child.once("exit", code => { if (code !== 0) fail(); });
+      s.player.play(createAudioResource(child.stdout, { inputType: StreamType.OggOpus }));
+      return true;
+    } catch {
+      if (this.session === s && s.generation === generation) {
+        log("warn", "music_track_unavailable");
+        this.clearTrack(s);
+        void this.advance(s);
+      }
+      return false;
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { loadConfig } from "./config";
+import { MusicCommands, musicCommand } from "./music-command";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { RevealStore } from "./reveal";
@@ -11,6 +12,7 @@ type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
+const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
     .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
@@ -20,7 +22,7 @@ const commands = [
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
 let activity: string = nextActivity();
-const client = new Client({ intents: [GatewayIntentBits.Guilds], presence:{status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]} });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates], presence:{status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]} });
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -49,11 +51,13 @@ client.once(Events.ClientReady, async c=>{
         await target.commands.create(local);
       }
     }
+    try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
+    catch { log("warn", "music_registration_failed"); }
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\nResponses are private. Status commands offer Reveal to publish the exact health report.";
+const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -72,7 +76,7 @@ cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
-  if(i.isChatInputCommand() && !["status","mc","help"].includes(i.commandName)) return;
+  if(i.isChatInputCommand() && !["status","mc","help","music"].includes(i.commandName)) return;
   const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
   if (!authorized(i.user.id,i.guildId,personal,owner,guild)) {
     log("warn", "authorization_denied");
@@ -98,6 +102,14 @@ client.on(Events.InteractionCreate, async i=>{
   let command = i.commandName;
   try {
     await i.deferReply({flags:MessageFlags.Ephemeral});
+    if (i.commandName === "music") {
+      command = "music " + i.options.getSubcommand();
+      log("info", "command_started", {command});
+      const result = await music.run(i, guild);
+      await i.editReply({content: result, allowedMentions: mentions});
+      log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
+      return;
+    }
     const kind = (i.commandName==="status" ? i.options.getSubcommand() : i.commandName) as CommandKind;
     if (!["mc","help","server","minecraft","bot"].includes(kind)) { await i.editReply("Command updated. Use /help."); return; }
     command = i.commandName === "status" ? "status " + kind : i.commandName;
@@ -118,6 +130,10 @@ client.on(Events.InteractionCreate, async i=>{
     if(i.deferred) await i.editReply("Command failed. Check the server locally.").catch(()=>{});
   }
 });
-for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});client.destroy();process.exit(0);});
+client.on(Events.VoiceStateUpdate, (_oldState, state) => {
+  if (!music.voice.channelId || state.guild.id !== music.voice.guildId) return;
+  if ((state.id === owner || state.id === client.user?.id) && state.channelId !== music.voice.channelId) music.voice.stop();
+});
+for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.stop();client.destroy();process.exit(0);});
 log("info", "startup");
 try { await client.login(token); } catch { log("error", "login_failed"); client.destroy(); process.exit(1); }

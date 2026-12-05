@@ -45,3 +45,15 @@ Run `bun run check` and `bun run test` for TypeScript and isolated unit tests. G
 ### Security
 
 Authorized commands have independent cooldowns: status 5 seconds (shared across subcommands), Minecraft toggle 10 seconds, help 1 second. Reveal remains single-use. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
+
+## Local Jellyfin music
+
+Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of the Jellyfin Music folder. The NamBot account needs read/traverse access, and `ffmpeg` with `libopus` must be on the service PATH. No Jellyfin API key is needed.
+
+Music commands are private to the configured owner in the configured Discord server. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
+
+- `/music search query`: Find an artist, album, or track.
+- `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Use a track ID returned by search to resolve multiple matches.
+- `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
+
+The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
