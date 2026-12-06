@@ -2,6 +2,7 @@ import { loadConfig } from "./config";
 import { MusicCommands, musicCommand } from "./music-command";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
+import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
 import { RevealStore } from "./reveal";
 import { nextActivity } from "./presence";
 import { log } from "./logger";
@@ -10,7 +11,10 @@ import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
-const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
+const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_FRIEND_ID: keepFriend, KEEP_CODE_FILE: keepCodeFile } = await loadConfig();
+const keepAccess: KeepCodeAccess | null = keepFriend && keepCodeFile
+  ? {guildId: guild, ownerId: owner, friendId: keepFriend, file: keepCodeFile}
+  : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
 const commands = [
@@ -53,6 +57,10 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
+    if (keepAccess) {
+      try { await target.commands.create(keepCodeCommand.toJSON()); log("info", "keep_code_registered"); }
+      catch { log("warn", "keep_code_registration_failed"); }
+    }
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
@@ -75,6 +83,11 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
+  if (i.isChatInputCommand() && i.commandName === "keep-code") {
+    try { await replyKeepCode(i, keepAccess); }
+    catch { log("warn", "keep_code_reply_failed"); }
+    return;
+  }
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
   if(i.isChatInputCommand() && !["status","mc","help","music"].includes(i.commandName)) return;
   const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];

@@ -57,3 +57,8 @@ Music commands are private to the configured owner in the configured Discord ser
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
+
+
+### Optional Keep code command
+
+Set both `KEEP_CODE_FRIEND_ID` and `KEEP_CODE_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the owner and that exact Discord member can use it. The command reads the owner-only local workspace creation-code file at request time and replies ephemerally without Reveal. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.

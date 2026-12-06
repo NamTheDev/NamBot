@@ -1,6 +1,8 @@
 export interface BotConfig {
   OWNER_ID: string;
   GUILD_ID: string;
+  KEEP_CODE_FRIEND_ID?: string;
+  KEEP_CODE_FILE?: string;
 }
 
 export function parseConfig(value: unknown): BotConfig {
@@ -11,7 +13,14 @@ export function parseConfig(value: unknown): BotConfig {
       throw new Error("Invalid config.json: " + key);
     }
   }
-  return { OWNER_ID: data.OWNER_ID as string, GUILD_ID: data.GUILD_ID as string };
+  const config: BotConfig = { OWNER_ID: data.OWNER_ID as string, GUILD_ID: data.GUILD_ID as string };
+  const friend = data.KEEP_CODE_FRIEND_ID, file = data.KEEP_CODE_FILE;
+  if (friend === undefined && file === undefined) return config;
+  if (typeof friend !== "string" || !/^\d{17,20}$/.test(friend) || friend === config.OWNER_ID ||
+      typeof file !== "string" || !file.startsWith("/") || file.includes("\0")) {
+    throw new Error("Invalid config.json: Keep code configuration");
+  }
+  return { ...config, KEEP_CODE_FRIEND_ID: friend, KEEP_CODE_FILE: file };
 }
 
 export async function loadConfig(): Promise<BotConfig> {
