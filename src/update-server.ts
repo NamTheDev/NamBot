@@ -21,9 +21,11 @@ export const updateCommand = new SlashCommandBuilder().setName("update-system")
 
 export const rebootNotice = "rebooting server";
 
-export function formatSystemOperation(log: string): string {
+export function formatSystemOperation(log: string, nowMs = Date.now()): string {
   const lines = log.split(/\r?\n/).map(line => line.trim().replaceAll("`","’")).filter(Boolean);
-  return "**[SYSTEM OPERATION]**: " + lines.map(line => "`" + line + "`").join("\n");
+  const timestamp = "<t:" + Math.floor(nowMs / 1000) + ":f>";
+  return "**[SYSTEM OPERATION]**: " + timestamp
+    + lines.map(line => "\n`" + line + "`").join("");
 }
 
 const runWorker: Run = async operation => {

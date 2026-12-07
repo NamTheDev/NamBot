@@ -168,8 +168,12 @@ test("Discord exposes the owner-only updater without options", () => {
 
 
 test("formats lifecycle posts with the requested label and readable code lines", () => {
-  expect(formatSystemOperation("Server is updating.")).toBe("**[SYSTEM OPERATION]**: `Server is updating.`");
-  expect(formatSystemOperation("Server is updated.\nJellyfin: running healthy")).toBe(
-    "**[SYSTEM OPERATION]**: `Server is updated.`\n`Jellyfin: running healthy`");
-  expect(formatSystemOperation("escaped `input`")).not.toContain("`input`");
+  const now = 1796655410999;
+  const header = "**[SYSTEM OPERATION]**: <t:1796655410:f>";
+  expect(formatSystemOperation("Server is updating.", now)).toBe(
+    header + "\n`Server is updating.`");
+  expect(formatSystemOperation("Server is updated.\r\n\r\nJellyfin: running healthy", now)).toBe(
+    header + "\n`Server is updated.`\n`Jellyfin: running healthy`");
+  expect(formatSystemOperation("escaped `input`", now)).toBe(
+    header + "\n`escaped ’input’`");
 });
