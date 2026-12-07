@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { uptime } from "node:os";
 import { createFunnelControl, funnelCommand } from "./funnel-command";
 import { consumeStartupNotice, runServerUpdate, updateCommand } from "./update-server";
+import { createProgressReply } from "./update-progress";
 import { loadConfig } from "./config";
 import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
@@ -144,7 +145,12 @@ client.once(Events.ClientReady, async c=>{
     try { await target.commands.create(funnelCommand.toJSON()); log("info","funnel_registered"); }
     catch { log("warn","funnel_registration_failed"); }
     if (updateChannelId) {
-      try { await updateChannel(); await target.commands.create(updateCommand.toJSON()); log("info","server_update_registered"); }
+      try {
+        await updateChannel();
+        await target.commands.create(updateCommand.toJSON());
+        for (const [, cmd] of await target.commands.fetch()) if (cmd.name === "update-server") await cmd.delete();
+        log("info","server_update_registered");
+      }
       catch { log("warn","server_update_registration_failed"); }
     }
     void checkStartupNotice();
@@ -155,7 +161,7 @@ client.once(Events.ClientReady, async c=>{
 });
 const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report." + (firefox.path ? "\n**/firefox** — Toggle private homeserver Firefox in the configured server." : "");
 const operationsHelp = "\n**/funnel list** — List public routes.\n**/funnel toggle** — Switch Keep’s API between public and tailnet-only access."
-  + (updateChannelId ? "\n**/update-server confirm:True** — Update the homeserver and schedule a reboot." : "");
+  + (updateChannelId ? "\n**/update-system confirm:True** — Update the homeserver and schedule a reboot." : "");
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -173,7 +179,7 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
-  if (i.isChatInputCommand() && (i.commandName === "funnel" || i.commandName === "update-server")) {
+  if (i.isChatInputCommand() && (i.commandName === "funnel" || i.commandName === "update-system")) {
     if (i.guildId !== guild || i.user.id !== owner) {
       await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
       return;
@@ -189,7 +195,7 @@ client.on(Events.InteractionCreate, async i=>{
         const channel = confirmed ? await updateChannel() : null;
         await runServerUpdate({
           confirmed,
-          report: async message => { await i.editReply({content:message,allowedMentions:noticeMentions}).catch(()=>{}); },
+          report: createProgressReply(content => i.editReply({content,allowedMentions:noticeMentions}), i.createdTimestamp),
           announceStatus: async message => {
             if (!channel) throw new Error("Channel unavailable");
             await channel.send({content:message,allowedMentions:noticeMentions});

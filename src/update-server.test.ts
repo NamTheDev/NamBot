@@ -161,7 +161,7 @@ test("posts a genuine failure even when the original slash reply expired", async
 
 test("Discord requires an explicit boolean confirm option", () => {
   const command = updateCommand.toJSON();
-  expect(command.name).toBe("update-server");
+  expect(command.name).toBe("update-system");
   expect(command.options).toHaveLength(1);
   expect(command.options?.[0]).toMatchObject({ name: "confirm", type: 5, required: true });
 });
