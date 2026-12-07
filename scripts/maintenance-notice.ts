@@ -1,10 +1,17 @@
+import { uptime } from "node:os";
 import { REST, Routes } from "discord.js";
 import type { RESTGetAPIChannelResult, RESTPostAPIChannelMessageResult } from "discord.js";
 import { loadConfig } from "../src/config";
 import { deliverMaintenanceNotice, makeMaintenanceNotice } from "../src/maintenance-notice";
 
 try {
-  const notice = makeMaintenanceNotice(Bun.argv.slice(2));
+  const args = Bun.argv.slice(2);
+  const preview = args[0] === "--preview";
+  const notice = makeMaintenanceNotice(preview ? args.slice(1) : args, uptime());
+  if (preview) {
+    console.log(notice.content);
+    process.exit(0);
+  }
   const { GUILD_ID } = await loadConfig();
   const token = Bun.env.DISCORD_TOKEN;
   const channel = Bun.env.SERVER_UPDATE_CHANNEL_ID;

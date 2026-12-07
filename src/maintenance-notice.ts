@@ -12,22 +12,46 @@ const outcomes = {
   updated: "was updated on the homeserver.",
   failed: "maintenance did not complete. Check the operation before retrying.",
 } as const;
+const reasons = {
+  "permission-denied": "The operation did not have the required permissions.",
+  "service-unhealthy": "The service did not pass its health check.",
+  "verification-failed": "The final state could not be verified.",
+  "command-failed": "A maintenance command returned an error.",
+  timeout: "The operation timed out.",
+  unknown: "No specific error reason was supplied.",
+} as const;
+type Reason = keyof typeof reasons;
 type Service = keyof typeof names;
 type Outcome = keyof typeof outcomes;
 const snowflake = /^\d{17,20}$/;
 type Notice = { content: string; nonce: string; enforce_nonce: true; allowed_mentions: { parse: [] } };
 type Channel = { id?: string; guild_id?: string; type?: number } | null;
 
-export function makeMaintenanceNotice(args: string[]): Notice {
-  const [service, outcome, operation] = args;
-  if (args.length !== 3 || !service || !outcome || !operation ||
+function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "unavailable";
+  const minutes = Math.floor(seconds / 60);
+  if (!minutes) return "under 1m";
+  const d = Math.floor(minutes / 1440), h = Math.floor(minutes / 60) % 24, m = minutes % 60;
+  return [d ? d+"d" : "", h ? h+"h" : "", m ? m+"m" : ""].filter(Boolean).join(" ");
+}
+
+export function makeMaintenanceNotice(args: string[], uptimeSeconds: number): Notice {
+  const [service, outcome, operation, reason] = args;
+  if (args.length < 3 || args.length > 4 || !service || !outcome || !operation ||
       !Object.hasOwn(names, service) || !Object.hasOwn(outcomes, outcome) ||
+      (args.length === 4 && (outcome !== "failed" || !reason || !Object.hasOwn(reasons, reason))) ||
       !/^[a-z0-9][a-z0-9-]{0,79}$/.test(operation)) {
     throw new Error("Use a listed service and outcome, and a unique lowercase operation ID.");
   }
   return {
-    content: "Homeserver maintenance: " + names[service as Service] + " " + outcomes[outcome as Outcome],
-    nonce: createHash("sha256").update(args.join(":")).digest("hex").slice(0, 24),
+    content: [
+      "**Homeserver maintenance**",
+      "Operation: " + names[service as Service] + " " + outcomes[outcome as Outcome],
+      "Result: " + (outcome === "failed" ? "Failed" : "Verified complete"),
+      "Server uptime: " + formatUptime(uptimeSeconds),
+      ...(outcome === "failed" ? ["Error: " + reasons[(reason || "unknown") as Reason]] : []),
+    ].join("\n"),
+    nonce: createHash("sha256").update([service, outcome, operation].join(":")).digest("hex").slice(0, 24),
     enforce_nonce: true,
     allowed_mentions: {parse: []},
   };
