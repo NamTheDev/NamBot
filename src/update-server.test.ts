@@ -1,4 +1,4 @@
-import { updateCommand } from "./update-server";
+import { formatSystemOperation, updateCommand } from "./update-server";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,4 +164,12 @@ test("Discord requires an explicit boolean confirm option", () => {
   expect(command.name).toBe("update-system");
   expect(command.options).toHaveLength(1);
   expect(command.options?.[0]).toMatchObject({ name: "confirm", type: 5, required: true });
+});
+
+
+test("formats lifecycle posts with the requested label and readable code lines", () => {
+  expect(formatSystemOperation("Server is updating.")).toBe("**[SYSTEM OPERATION]**: `Server is updating.`");
+  expect(formatSystemOperation("Server is updated.\nJellyfin: running healthy")).toBe(
+    "**[SYSTEM OPERATION]**: `Server is updated.`\n`Jellyfin: running healthy`");
+  expect(formatSystemOperation("escaped `input`")).not.toContain("`input`");
 });

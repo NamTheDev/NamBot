@@ -3,8 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { uptime } from "node:os";
 import { createFunnelControl, funnelCommand } from "./funnel-command";
-import { consumeStartupNotice, runServerUpdate, updateCommand } from "./update-server";
-import { createProgressReply } from "./update-progress";
+import { consumeStartupNotice, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
@@ -79,8 +78,8 @@ async function checkStartupNotice() {
   try {
     await consumeStartupNotice(async (message,nonce)=>{
       const channel = await updateChannel();
-      await channel.send({content:message,nonce,enforceNonce:true,allowedMentions:noticeMentions});
-      await channel.send({content:await bootSummary(),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
+      await channel.send({content:formatSystemOperation(message),nonce,enforceNonce:true,allowedMentions:noticeMentions});
+      await channel.send({content:formatSystemOperation(await bootSummary()),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
     });
   } catch { log("warn","maintenance_startup_notice_failed"); }
   finally { checkingStartup = false; }
@@ -184,28 +183,41 @@ client.on(Events.InteractionCreate, async i=>{
       await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
       return;
     }
-    try {
-      await i.deferReply({flags:MessageFlags.Ephemeral});
-      if (i.commandName === "funnel") {
-        const sub = i.options.getSubcommand();
-        if (sub !== "list" && sub !== "toggle") return;
-        await i.editReply({content:await funnel(sub,i.options.getString("service")??undefined),allowedMentions:noticeMentions});
-      } else {
-        const confirmed = i.options.getBoolean("confirm")===true;
-        const channel = confirmed ? await updateChannel() : null;
+    if (i.commandName === "update-system") {
+      if (i.options.getBoolean("confirm") !== true) {
+        await i.reply({content:"No changes made.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
+        return;
+      }
+      let announced = false;
+      const privateReply = (content: string) => ({content,flags:MessageFlags.Ephemeral as const,allowedMentions:noticeMentions});
+      try {
+        await i.reply(privateReply("Update requested. Status will appear in the server-log channel."));
+        const channel = await updateChannel();
         await runServerUpdate({
-          confirmed,
-          report: createProgressReply(content => i.editReply({content,allowedMentions:noticeMentions}), i.createdTimestamp),
-          announceStatus: async message => {
-            if (!channel) throw new Error("Channel unavailable");
-            await channel.send({content:message,allowedMentions:noticeMentions});
+          confirmed:true,
+          report:async message => { if (!announced) await i.followUp(privateReply(message)); },
+          announceStatus:async message => {
+            await channel.send({content:formatSystemOperation(message),allowedMentions:noticeMentions});
+            announced=true;
           },
-          announceReboot: async () => {
-            if (!channel) throw new Error("Channel unavailable");
-            await channel.send({content:"rebooting server\nDocker and Arch Linux update steps finished. The reboot will be scheduled for one minute from now.",allowedMentions:noticeMentions});
+          announceReboot:async () => {
+            await channel.send({
+              content:formatSystemOperation("rebooting server\nDocker and Arch Linux update steps finished. The reboot will be scheduled for one minute from now."),
+              allowedMentions:noticeMentions,
+            });
           },
         });
+      } catch {
+        log("warn","homeserver_control_failed");
+        if (i.replied) await i.followUp(privateReply("The homeserver command couldn’t finish. Check server status before retrying.")).catch(()=>{});
       }
+      return;
+    }
+    try {
+      await i.deferReply({flags:MessageFlags.Ephemeral});
+      const sub = i.options.getSubcommand();
+      if (sub !== "list" && sub !== "toggle") return;
+      await i.editReply({content:await funnel(sub,i.options.getString("service")??undefined),allowedMentions:noticeMentions});
     } catch {
       log("warn","homeserver_control_failed");
       if (i.deferred) await i.editReply({content:"The homeserver command couldn’t finish. Check server status before retrying.",allowedMentions:noticeMentions}).catch(()=>{});

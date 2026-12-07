@@ -4,10 +4,9 @@ import { randomBytes } from "node:crypto";
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
-import { readProgress } from "./update-progress";
 
 type Operation = "update" | "reboot";
-type Run = (operation: Operation, progress?: Report) => Promise<void>;
+type Run = (operation: Operation) => Promise<void>;
 type Report = (message: string) => Promise<void>;
 interface UpdateOptions {
   confirmed: boolean;
@@ -23,38 +22,19 @@ export const updateCommand = new SlashCommandBuilder().setName("update-system")
 
 export const rebootNotice = "rebooting server";
 
-const runWorker: Run = async (operation, report) => {
-  const unit = "nambot-server-" + operation;
-  const token = randomBytes(10).toString("hex");
-  const seen = new Set<string>();
-  let poll: Promise<void> | undefined;
-  const check = () => poll ??= (async () => {
-    try {
-      const {stdout} = await exec("/usr/bin/journalctl", [
-        "--user", "--user-unit=" + unit + ".service", "--no-pager", "--output=cat",
-        "--grep=^NAMBOT_PROGRESS " + token + " ", "--lines=30",
-      ], {timeout:3500,maxBuffer:8192});
-      const lines = readProgress(stdout,token,seen);
-      if (lines.length) await report?.(lines.join("\n"));
-    } catch { /* A journal or Discord error must not interrupt the worker. */ }
-  })().finally(()=>{poll=undefined;});
-  const timer = report && operation === "update" ? setInterval(()=>void check(),5000) : undefined;
-  timer?.unref();
-  try {
-    // systemd owns the worker. The journal keeps raw package and Docker output local.
-    await exec("/usr/bin/systemd-run", [
-      "--user", "--wait", "--collect", "--quiet",
-      "--unit=" + unit, "--property=Type=exec",
-      "--setenv=NAMBOT_PROGRESS_ID=" + token,
-      "/usr/local/libexec/nambot-update-server", operation,
-    ], {maxBuffer:16_384});
-  } finally {
-    if (timer) {
-      clearInterval(timer);
-      await poll;
-      await check();
-    }
-  }
+export function formatSystemOperation(log: string): string {
+  const lines = log.split(/\r?\n/).map(line => line.trim().replaceAll("`","’")).filter(Boolean);
+  return "**[SYSTEM OPERATION]**: " + lines.map(line => "`" + line + "`").join("\n");
+}
+
+const runWorker: Run = async operation => {
+  // systemd owns the worker, and raw output stays in its journal.
+  await exec("/usr/bin/systemd-run", [
+    "--user", "--wait", "--collect", "--quiet",
+    "--unit=nambot-server-" + operation,
+    "--property=Type=exec",
+    "/usr/local/libexec/nambot-update-server", operation,
+  ], {maxBuffer:16_384});
 };
 
 interface RebootMarker {
@@ -207,7 +187,7 @@ export function createServerUpdater(
         await report(start);
       }
       try {
-        await run("update", feedback);
+        await run("update");
       } catch (error) {
         await failure(phaseFailure(error) + " Some updates may have applied; no reboot was requested. Check the homeserver journal before retrying.");
         return;
