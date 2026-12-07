@@ -86,7 +86,3 @@ bun run notify:maintenance -- meditord removed retire-meditord-20261207
 ```
 
 Use a supported service and outcome (`removed`, `stopped`, `started`, `updated`, or `failed`) and a unique lowercase operation ID. NamBot posts the operation, verified result and host uptime to its configured guild’s maintenance channel, then returns the Discord message ID. For `failed`, optionally append one safe error reason: `permission-denied`, `service-unhealthy`, `verification-failed`, `command-failed`, `timeout`, or `unknown`. Put `--preview` before the service to print the report without posting. It does not run maintenance, accept arbitrary text, post secrets, or watch shell activity. This is for locally authorized operators; it is not a Discord command. Check Discord before retrying an uncertain post. The same operation ID gives the same short-window Discord deduplication nonce.
-
-#### Live homeserver uptime
-
-Set `SERVER_UPTIME_ENABLED=true` locally to post a fresh uptime message in the configured maintenance channel every 60 seconds, then remove NamBot’s previous uptime post. It shows the last successful check, which goes stale if the bot or server is offline. The message ID persists across restarts. If the message is deleted while enabled, NamBot creates a replacement; disable the setting and restart the bot to stop updates. Each update is a new Discord message, with no mentions. If cleanup fails, NamBot retries it before posting again.

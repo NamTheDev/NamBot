@@ -27,7 +27,7 @@ const snowflake = /^\d{17,20}$/;
 type Notice = { content: string; nonce: string; enforce_nonce: true; allowed_mentions: { parse: [] } };
 type Channel = { id?: string; guild_id?: string; type?: number } | null;
 
-export function formatUptime(seconds: number): string {
+function formatUptime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "unavailable";
   const minutes = Math.floor(seconds / 60);
   if (!minutes) return "under 1m";
