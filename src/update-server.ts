@@ -17,8 +17,7 @@ interface UpdateOptions {
 
 const exec = promisify(execFile);
 export const updateCommand = new SlashCommandBuilder().setName("update-system")
-  .setDescription("Update managed Docker services and Arch Linux, then reboot")
-  .addBooleanOption(o=>o.setName("confirm").setDescription("Confirm updates and a homeserver reboot").setRequired(true));
+  .setDescription("Update managed Docker services and Arch Linux, then reboot the homeserver");
 
 export const rebootNotice = "rebooting server";
 
@@ -158,7 +157,7 @@ export function createServerUpdater(
       await feedback(message);
     };
     if (!confirmed) {
-      await feedback("No changes made. Use `/update-system confirm:True` to update running, unpinned Docker services, upgrade Arch, and reboot.");
+      await feedback("No changes made.");
       return;
     }
     if (busy) {

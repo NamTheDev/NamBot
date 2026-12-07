@@ -10,7 +10,7 @@ test("maintenance requires explicit confirmation", async () => {
   const update = createServerUpdater(async () => { throw Error("must not run"); });
   await update({ confirmed: false, report: async m => { messages.push(m); }});
   expect(messages).toHaveLength(1);
-  expect(messages[0]).toContain("confirm:True");
+  expect(messages[0]).toBe("No changes made.");
 });
 
 test("reboots only after successful updates and an accepted private notice", async () => {
@@ -159,11 +159,11 @@ test("posts a genuine failure even when the original slash reply expired", async
 
 
 
-test("Discord requires an explicit boolean confirm option", () => {
+test("Discord exposes the owner-only updater without options", () => {
   const command = updateCommand.toJSON();
   expect(command.name).toBe("update-system");
-  expect(command.options).toHaveLength(1);
-  expect(command.options?.[0]).toMatchObject({ name: "confirm", type: 5, required: true });
+  expect(command.options ?? []).toHaveLength(0);
+  expect(command.description).toContain("reboot the homeserver");
 });
 
 
