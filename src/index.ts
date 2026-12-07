@@ -135,7 +135,7 @@ client.once(Events.ClientReady, async c=>{
 });
 const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report." + (firefox.path ? "\n**/firefox** — Toggle private homeserver Firefox in the configured server." : "");
 const operationsHelp = "\n**/funnel list** — List public routes.\n**/funnel toggle** — Switch Keep’s API between public and tailnet-only access."
-  + (updateChannelId ? "\n**/update-system confirm:True** — Update the homeserver and schedule a reboot." : "");
+  + (updateChannelId ? "\n**/update-system** — Update the homeserver and schedule a reboot." : "");
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -159,8 +159,9 @@ client.on(Events.InteractionCreate, async i=>{
       return;
     }
     if (i.commandName === "update-system") {
-      if (i.options.getBoolean("confirm") !== true) {
-        await i.reply({content:"No changes made.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
+      // Old Discord clients may still submit the retired boolean. Never treat it as direct invocation.
+      if (i.options.data.length !== 0) {
+        await i.reply({content:"No changes made. Reopen /update-system and run it without options.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
         return;
       }
       let announced = false;
