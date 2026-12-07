@@ -1,4 +1,5 @@
 import { loadConfig } from "./config";
+import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
@@ -17,6 +18,7 @@ const keepAccess: KeepCodeAccess | null = keepFriend && keepCodeFile
   : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
+const firefox = {guildId:guild,ownerId:owner,path:firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH)};
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
     .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
@@ -61,11 +63,15 @@ client.once(Events.ClientReady, async c=>{
       try { await target.commands.create(keepCodeCommand.toJSON()); log("info", "keep_code_registered"); }
       catch { log("warn", "keep_code_registration_failed"); }
     }
+    try {
+      if (firefox.path) await target.commands.create(firefoxCommand.toJSON());
+      else for (const [, command] of await target.commands.fetch()) if (command.name === "firefox") await command.delete();
+    } catch { log("warn", "firefox_registration_failed"); }
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report.";
+const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report." + (firefox.path ? "\n**/firefox** — Toggle private homeserver Firefox in the configured server." : "");
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -83,6 +89,11 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
+  if (i.isChatInputCommand() && i.commandName === "firefox") {
+    try { await replyFirefox(i, firefox); }
+    catch { log("warn", "firefox_reply_failed"); }
+    return;
+  }
   if (i.isChatInputCommand() && i.commandName === "keep-code") {
     try { await replyKeepCode(i, keepAccess); }
     catch { log("warn", "keep_code_reply_failed"); }
