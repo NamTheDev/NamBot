@@ -1,3 +1,4 @@
+import { SlashCommandBuilder } from "discord.js";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -15,6 +16,10 @@ interface UpdateOptions {
 }
 
 const exec = promisify(execFile);
+export const updateCommand = new SlashCommandBuilder().setName("update-server")
+  .setDescription("Update managed Docker services and Arch Linux, then reboot")
+  .addBooleanOption(o=>o.setName("confirm").setDescription("Confirm updates and a homeserver reboot").setRequired(true));
+
 export const rebootNotice = "rebooting server";
 
 const runWorker: Run = async operation => {

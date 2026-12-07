@@ -1,3 +1,4 @@
+import { updateCommand } from "./update-server";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,3 +157,11 @@ test("posts a genuine failure even when the original slash reply expired", async
   expect(statuses[1]).toStartWith("Arch package upgrade failed.");
 });
 
+
+
+test("Discord requires an explicit boolean confirm option", () => {
+  const command = updateCommand.toJSON();
+  expect(command.name).toBe("update-server");
+  expect(command.options).toHaveLength(1);
+  expect(command.options?.[0]).toMatchObject({ name: "confirm", type: 5, required: true });
+});

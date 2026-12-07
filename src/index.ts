@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { uptime } from "node:os";
 import { createFunnelControl, funnelCommand } from "./funnel-command";
-import { consumeStartupNotice, runServerUpdate } from "./update-server";
+import { consumeStartupNotice, runServerUpdate, updateCommand } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
@@ -27,9 +27,6 @@ const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
 const firefox = {guildId:guild,ownerId:owner,path:firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH)};
 const funnel = createFunnelControl();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
-const updateCommand = new SlashCommandBuilder().setName("update-server")
-  .setDescription("Update managed Docker services and Arch Linux, then reboot")
-  .addBooleanOption(o=>o.setName("confirm").setDescription("Confirm updates and a homeserver reboot"));
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
     .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
