@@ -15,6 +15,7 @@
     "start": "bun src/index.ts",
     "test": "bun test src",
     "check": "tsc --noEmit",
-    "test:integration": "bun test tests/integration.test.ts"
+    "test:integration": "bun test tests/integration.test.ts",
+    "notify:maintenance": "bun scripts/maintenance-notice.ts"
   }
 }

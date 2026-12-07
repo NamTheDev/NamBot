@@ -61,7 +61,7 @@ async function bootSummary() {
   const exec = promisify(execFile);
   const services = [
     ["Jellyfin","jellyfin"], ["File Browser","filebrowser"], ["Keep","keep-api-1"],
-    ["Vaultwarden","vaultwarden-vaultwarden-1"], ["Joplin","joplin-webdav-webdav-1"],
+    ["Vaultwarden","vaultwarden-vaultwarden-1"],
   ] as const;
   const states = await Promise.all(services.map(async ([label,name])=>{
     try {

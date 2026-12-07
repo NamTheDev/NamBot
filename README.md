@@ -76,3 +76,13 @@ Set `FIREFOX_TOGGLE_PATH` in the untracked `.env` to an absolute path to the loc
 Both commands require the configured owner and guild. Command replies are private. Set `SERVER_UPDATE_CHANNEL_ID` locally to the designated guild text channel for maintenance notices. The bot needs View Channel and Send Messages there. Install `scripts/nambot-update-server` at `/usr/local/libexec/nambot-update-server`, owned by root and not writable by the bot user. This deployment relies on the homeserver’s existing user systemd and sudo configuration, and does not grant new privileges. Do not point it at a different machine without reviewing the Compose targets and permissions.
 
 On confirmation NamBot announces the update and records phase failures without exposing raw logs. It posts the pre-reboot notice before scheduling a reboot in one minute. After a changed boot ID and a Discord reconnect, it posts a startup notice, uptime, and the reported states of the always-on containers. Restarting only NamBot does not trigger a reboot notice. See the user worker journal and pacman log for local diagnostics. See [Tailscale’s Serve/Funnel behavior](https://tailscale.com/docs/features/tailscale-funnel#requirements-and-limitations) and [Arch system maintenance](https://wiki.archlinux.org/title/System_maintenance).
+
+#### Report maintenance performed on the homeserver
+
+After verifying a manual or Gateway maintenance operation, run this from the deployed NamBot checkout:
+
+```bash
+bun run notify:maintenance -- meditord removed retire-meditord-20261207
+```
+
+Use a supported service and outcome (`removed`, `stopped`, `started`, `updated`, or `failed`) and a unique lowercase operation ID. NamBot posts fixed text to its configured guild’s maintenance channel and returns the Discord message ID. It does not run maintenance, accept arbitrary text, post secrets, or watch shell activity. This is for locally authorized operators; it is not a Discord command. Check Discord before retrying an uncertain post. The same operation ID gives the same short-window Discord deduplication nonce.
