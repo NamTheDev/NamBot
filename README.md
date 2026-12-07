@@ -66,3 +66,13 @@ Set both `KEEP_CODE_FRIEND_ID` and `KEEP_CODE_FILE` in the untracked `config.jso
 ### Optional remote Firefox command
 
 Set `FIREFOX_TOGGLE_PATH` in the untracked `.env` to an absolute path to the local Firefox toggle helper. NamBot runs it without a shell, arguments, or sudo. Only the configured owner in the configured Discord server can use `/firefox`; the result is private. The helper should only change the private browser container, not publish a public route.
+
+### Homeserver operations
+
+`/funnel list` shows public Funnel URLs. `/funnel toggle` switches only the configured Keep API route between public access and private Tailscale Serve. If its port or proxy mapping is unexpected, it refuses to change it. Vaultwarden, Joplin, and Firefox are not toggle targets.
+
+`/update-server confirm:True` updates running Jellyfin and File Browser images managed by the homeserver’s main Compose project, then upgrades Arch Linux with `pacman -Syu`. It does not upgrade pinned or locally built app images, start stopped services, remove volumes, or prune images. A failed update does not schedule a reboot.
+
+Both commands require the configured owner and guild. Command replies are private. Set `SERVER_UPDATE_CHANNEL_ID` locally to the designated guild text channel for maintenance notices. The bot needs View Channel and Send Messages there. Install `scripts/nambot-update-server` at `/usr/local/libexec/nambot-update-server`, owned by root and not writable by the bot user. This deployment relies on the homeserver’s existing user systemd and sudo configuration, and does not grant new privileges. Do not point it at a different machine without reviewing the Compose targets and permissions.
+
+On confirmation NamBot announces the update and records phase failures without exposing raw logs. It posts the pre-reboot notice before scheduling a reboot in one minute. After a changed boot ID and a Discord reconnect, it posts a startup notice, uptime, and the reported states of the always-on containers. Restarting only NamBot does not trigger a reboot notice. See the user worker journal and pacman log for local diagnostics. See [Tailscale’s Serve/Funnel behavior](https://tailscale.com/docs/features/tailscale-funnel#requirements-and-limitations) and [Arch system maintenance](https://wiki.archlinux.org/title/System_maintenance).

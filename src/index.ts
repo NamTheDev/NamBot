@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { uptime } from "node:os";
+import { createFunnelControl, funnelCommand } from "./funnel-command";
+import { consumeStartupNotice, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
@@ -7,7 +12,7 @@ import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code
 import { RevealStore } from "./reveal";
 import { nextActivity } from "./presence";
 import { log } from "./logger";
-import { ActivityType, ActionRowBuilder, ButtonBuilder, ButtonStyle, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { ActivityType, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
@@ -19,6 +24,11 @@ const keepAccess: KeepCodeAccess | null = keepFriend && keepCodeFile
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
 const firefox = {guildId:guild,ownerId:owner,path:firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH)};
+const funnel = createFunnelControl();
+const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
+const updateCommand = new SlashCommandBuilder().setName("update-server")
+  .setDescription("Update managed Docker services and Arch Linux, then reboot")
+  .addBooleanOption(o=>o.setName("confirm").setDescription("Confirm updates and a homeserver reboot"));
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
     .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
@@ -35,6 +45,49 @@ function rotatePresence() {
   client.user.setPresence({status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]});
   log("info","presence_updated");
 }
+const noticeMentions = {parse: [] as []};
+async function updateChannel() {
+  if (!updateChannelId || !client.user) throw new Error("Maintenance channel unavailable.");
+  const channel = await client.channels.fetch(updateChannelId);
+  if (!channel || channel.type !== ChannelType.GuildText || channel.guildId !== guild ||
+      !channel.permissionsFor(client.user)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+    throw new Error("Maintenance channel unavailable.");
+  }
+  return channel;
+}
+async function bootSummary() {
+  const mins = Math.floor(uptime()/60);
+  const elapsed = mins < 1 ? "under a minute" : mins+" min";
+  const exec = promisify(execFile);
+  const services = [
+    ["Jellyfin","jellyfin"], ["File Browser","filebrowser"], ["Keep","keep-api-1"],
+    ["Vaultwarden","vaultwarden-vaultwarden-1"], ["Joplin","joplin-webdav-webdav-1"],
+  ] as const;
+  const states = await Promise.all(services.map(async ([label,name])=>{
+    try {
+      const {stdout} = await exec("/usr/bin/docker",["inspect","--format",
+        "{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}",name],{timeout:5000,maxBuffer:2048});
+      const state = stdout.trim();
+      return label+": "+(["running","running healthy","running starting","running unhealthy","exited","restarting","paused","created","dead"].includes(state) ? state : "unknown");
+    } catch { return label+": unavailable"; }
+  }));
+  return "Server is updated. NamBot is back online. Server uptime: "+elapsed+".\n"+states.join(" · ");
+}
+let checkingStartup = false;
+async function checkStartupNotice() {
+  if (checkingStartup || !client.isReady() || !updateChannelId) return;
+  checkingStartup = true;
+  try {
+    await consumeStartupNotice(async (message,nonce)=>{
+      const channel = await updateChannel();
+      await channel.send({content:message,nonce,enforceNonce:true,allowedMentions:noticeMentions});
+      await channel.send({content:await bootSummary(),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
+    });
+  } catch { log("warn","maintenance_startup_notice_failed"); }
+  finally { checkingStartup = false; }
+}
+const startupTimer = setInterval(()=>void checkStartupNotice(),60_000);
+startupTimer.unref();
 const presenceTimer = setInterval(rotatePresence, 15*1000);
 presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
@@ -67,11 +120,20 @@ client.once(Events.ClientReady, async c=>{
       if (firefox.path) await target.commands.create(firefoxCommand.toJSON());
       else for (const [, command] of await target.commands.fetch()) if (command.name === "firefox") await command.delete();
     } catch { log("warn", "firefox_registration_failed"); }
+    try { await target.commands.create(funnelCommand.toJSON()); log("info","funnel_registered"); }
+    catch { log("warn","funnel_registration_failed"); }
+    if (updateChannelId) {
+      try { await updateChannel(); await target.commands.create(updateCommand.toJSON()); log("info","server_update_registered"); }
+      catch { log("warn","server_update_registration_failed"); }
+    }
+    void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report." + (firefox.path ? "\n**/firefox** — Toggle private homeserver Firefox in the configured server." : "");
+const operationsHelp = "\n**/funnel list** — List public routes.\n**/funnel toggle** — Switch Keep’s API between public and tailnet-only access."
+  + (updateChannelId ? "\n**/update-server confirm:True** — Update the homeserver and schedule a reboot." : "");
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -89,6 +151,39 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
+  if (i.isChatInputCommand() && (i.commandName === "funnel" || i.commandName === "update-server")) {
+    if (i.guildId !== guild || i.user.id !== owner) {
+      await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
+      return;
+    }
+    try {
+      await i.deferReply({flags:MessageFlags.Ephemeral});
+      if (i.commandName === "funnel") {
+        const sub = i.options.getSubcommand();
+        if (sub !== "list" && sub !== "toggle") return;
+        await i.editReply({content:await funnel(sub,i.options.getString("service")??undefined),allowedMentions:noticeMentions});
+      } else {
+        const confirmed = i.options.getBoolean("confirm")===true;
+        const channel = confirmed ? await updateChannel() : null;
+        await runServerUpdate({
+          confirmed,
+          report: async message => { await i.editReply({content:message,allowedMentions:noticeMentions}).catch(()=>{}); },
+          announceStatus: async message => {
+            if (!channel) throw new Error("Channel unavailable");
+            await channel.send({content:message,allowedMentions:noticeMentions});
+          },
+          announceReboot: async () => {
+            if (!channel) throw new Error("Channel unavailable");
+            await channel.send({content:"rebooting server\nDocker and Arch Linux update steps finished. The reboot will be scheduled for one minute from now.",allowedMentions:noticeMentions});
+          },
+        });
+      }
+    } catch {
+      log("warn","homeserver_control_failed");
+      if (i.deferred) await i.editReply({content:"The homeserver command couldn’t finish. Check server status before retrying.",allowedMentions:noticeMentions}).catch(()=>{});
+    }
+    return;
+  }
   if (i.isChatInputCommand() && i.commandName === "firefox") {
     try { await replyFirefox(i, firefox); }
     catch { log("warn", "firefox_reply_failed"); }
@@ -138,7 +233,7 @@ client.on(Events.InteractionCreate, async i=>{
     if (!["mc","help","server","minecraft","bot"].includes(kind)) { await i.editReply("Command updated. Use /help."); return; }
     command = i.commandName === "status" ? "status " + kind : i.commandName;
     log("info", "command_started", {command});
-    const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help : kind==="server" ? await combinedStatus() : kind==="minecraft" ? await minecraftStatus() : botStatus();
+    const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help+operationsHelp : kind==="server" ? await combinedStatus() : kind==="minecraft" ? await minecraftStatus() : botStatus();
     const title = {mc:"Minecraft",help:"NamBot guide",server:"Homeserver status",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
     const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
     const components: ActionRowBuilder<ButtonBuilder>[] = [];

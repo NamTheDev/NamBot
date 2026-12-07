@@ -1,0 +1,28 @@
+#!/usr/bin/bash
+set -euo pipefail
+[[ $# == 1 ]] || exit 64
+case "$1" in
+  update)
+    trap 'exit 72' ERR
+    [[ ! -e /run/systemd/shutdown/scheduled ]] || exit 72
+    /usr/bin/sudo -n -l /usr/bin/pacman -Syu --noconfirm >/dev/null
+    /usr/bin/sudo -n -l /usr/bin/shutdown -r +1 >/dev/null
+    trap 'exit 73' ERR
+    cd "$HOME/docker"
+    for service in jellyfin filebrowser; do
+      running=$(/usr/bin/docker compose ps --status running -q "$service")
+      [[ -n "$running" ]] || continue
+      /usr/bin/timeout 300 /usr/bin/docker compose pull "$service"
+      current=$(/usr/bin/docker compose ps --status running -q "$service")
+      [[ "$running" == "$current" ]] || continue
+      /usr/bin/timeout 150 /usr/bin/docker compose up -d --no-deps --no-build --pull never --wait --wait-timeout 120 "$service"
+    done
+    trap 'exit 74' ERR
+    /usr/bin/sudo -n /usr/bin/pacman -Syu --noconfirm
+    ;;
+  reboot)
+    [[ ! -e /run/systemd/shutdown/scheduled ]] || exit 72
+    /usr/bin/sudo -n /usr/bin/shutdown -r +1
+    ;;
+  *) exit 64 ;;
+esac
