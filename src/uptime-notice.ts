@@ -4,11 +4,11 @@ import { dirname } from "node:path";
 import { formatUptime } from "./maintenance-notice";
 
 const snowflake = /^\d{17,20}$/;
-type Marker = { channelId: string; messageId: string };
+type Marker = { channelId: string; messageId: string; previousId?: string };
 type Target = {
   id: string;
   post: (content: string, nonce: string) => Promise<string>;
-  edit: (messageId: string, content: string) => Promise<void>;
+  remove: (messageId: string) => Promise<void>;
 };
 
 export function createUptimeNotice(path: string, uptime: () => number, now = Date.now) {
@@ -21,10 +21,12 @@ export function createUptimeNotice(path: string, uptime: () => number, now = Dat
     catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
     const value = JSON.parse(raw) as Partial<Marker> | null;
     if (!value || typeof value.channelId !== "string" || typeof value.messageId !== "string" ||
-        !snowflake.test(value.channelId) || !snowflake.test(value.messageId)) {
+        !snowflake.test(value.channelId) || !snowflake.test(value.messageId) ||
+        (value.previousId !== undefined && (typeof value.previousId !== "string" ||
+         !snowflake.test(value.previousId) || value.previousId === value.messageId))) {
       throw Error("Invalid uptime message state.");
     }
-    return {channelId:value.channelId,messageId:value.messageId};
+    return {channelId:value.channelId,messageId:value.messageId,previousId:value.previousId};
   }
 
   async function save(value: Marker): Promise<void> {
@@ -36,6 +38,17 @@ export function createUptimeNotice(path: string, uptime: () => number, now = Dat
     } finally { await rm(temp,{force:true}); }
   }
 
+  async function finishCleanup(target: Target, value: Marker): Promise<Marker> {
+    if (!value.previousId) return value;
+    try { await target.remove(value.previousId); }
+    catch (e) {
+      if (Number((e as {code?:unknown} | null)?.code) !== 10008) throw e;
+    }
+    const clean = {channelId:value.channelId,messageId:value.messageId};
+    await save(clean);
+    return clean;
+  }
+
   return async (targetFor: () => Promise<Target>): Promise<string | undefined> => {
     if (running) return;
     running = true;
@@ -44,21 +57,17 @@ export function createUptimeNotice(path: string, uptime: () => number, now = Dat
       if (!snowflake.test(target.id)) throw Error("Invalid uptime destination.");
       marker ??= await load();
       if (marker && marker.channelId !== target.id) throw Error("Uptime channel changed; review the saved message state.");
+      // If Discord rejected cleanup earlier, retry it before creating another post.
+      if (marker?.previousId) marker = await finishCleanup(target,marker);
       const content = "**Homeserver uptime**\nUptime: " + formatUptime(uptime()) +
         "\nLast checked: <t:" + Math.floor(now()/1000) + ":R>";
-      if (marker) {
-        try { await target.edit(marker.messageId,content); return marker.messageId; }
-        catch (e) {
-          // Discord Unknown Message: the status was deleted. Other failures must not create a duplicate.
-          if (Number((e as {code?:unknown} | null)?.code) !== 10008) throw e;
-        }
-      }
-      const nonce = createHash("sha256").update("uptime:"+target.id+":"+(marker?.messageId??"initial")).digest("hex").slice(0,24);
+      const nonce = createHash("sha256").update("uptime-replace:"+target.id+":"+(marker?.messageId??"initial")).digest("hex").slice(0,24);
       const messageId = await target.post(content,nonce);
-      if (!snowflake.test(messageId)) throw Error("Invalid uptime delivery receipt.");
-      const next = {channelId:target.id,messageId};
+      if (!snowflake.test(messageId) || messageId === marker?.messageId) throw Error("Invalid uptime delivery receipt.");
+      const next = {channelId:target.id,messageId,previousId:marker?.messageId};
       await save(next);
       marker = next;
+      marker = await finishCleanup(target,next);
       return messageId;
     } finally { running = false; }
   };

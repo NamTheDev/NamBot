@@ -89,4 +89,4 @@ Use a supported service and outcome (`removed`, `stopped`, `started`, `updated`,
 
 #### Live homeserver uptime
 
-Set `SERVER_UPTIME_ENABLED=true` locally to post one uptime message in the configured maintenance channel and edit it every 60 seconds. It shows the last successful check, which goes stale if the bot or server is offline. The message ID persists across restarts. If the message is deleted while enabled, NamBot creates a replacement; disable the setting and restart the bot to stop updates. This does not send a new Discord alert every minute.
+Set `SERVER_UPTIME_ENABLED=true` locally to post a fresh uptime message in the configured maintenance channel every 60 seconds, then remove NamBot’s previous uptime post. It shows the last successful check, which goes stale if the bot or server is offline. The message ID persists across restarts. If the message is deleted while enabled, NamBot creates a replacement; disable the setting and restart the bot to stop updates. Each update is a new Discord message, with no mentions. If cleanup fails, NamBot retries it before posting again.

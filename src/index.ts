@@ -96,7 +96,13 @@ async function refreshUptimeNotice() {
       return {
         id:channel.id,
         post: async (content,nonce) => (await channel.send({content,nonce,enforceNonce:true,allowedMentions:noticeMentions})).id,
-        edit: async (id,content) => { await channel.messages.edit(id,{content,allowedMentions:noticeMentions}); },
+        remove: async id => {
+          const message = await channel.messages.fetch({message:id,force:true});
+          if (message.author.id !== client.user?.id || !message.content.startsWith("**Homeserver uptime**\n")) {
+            throw Error("Refusing to delete a message that is not NamBot’s uptime post.");
+          }
+          await message.delete();
+        },
       };
     });
     if (id) log("info","uptime_notice_refreshed");
