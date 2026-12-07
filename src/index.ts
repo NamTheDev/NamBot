@@ -1,3 +1,4 @@
+import { createUptimeNotice } from "./uptime-notice";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { uptime } from "node:os";
@@ -86,6 +87,23 @@ async function checkStartupNotice() {
   } catch { log("warn","maintenance_startup_notice_failed"); }
   finally { checkingStartup = false; }
 }
+const uptimeNotice = createUptimeNotice("state/uptime-message.json", uptime);
+async function refreshUptimeNotice() {
+  if (Bun.env.SERVER_UPTIME_ENABLED !== "true" || !client.isReady() || !updateChannelId) return;
+  try {
+    const id = await uptimeNotice(async () => {
+      const channel = await updateChannel();
+      return {
+        id:channel.id,
+        post: async (content,nonce) => (await channel.send({content,nonce,enforceNonce:true,allowedMentions:noticeMentions})).id,
+        edit: async (id,content) => { await channel.messages.edit(id,{content,allowedMentions:noticeMentions}); },
+      };
+    });
+    if (id) log("info","uptime_notice_refreshed");
+  } catch { log("warn","uptime_notice_failed"); }
+}
+const uptimeTimer = setInterval(()=>void refreshUptimeNotice(),60_000);
+uptimeTimer.unref();
 const startupTimer = setInterval(()=>void checkStartupNotice(),60_000);
 startupTimer.unref();
 const presenceTimer = setInterval(rotatePresence, 15*1000);
@@ -127,6 +145,7 @@ client.once(Events.ClientReady, async c=>{
       catch { log("warn","server_update_registration_failed"); }
     }
     void checkStartupNotice();
+    void refreshUptimeNotice();
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
