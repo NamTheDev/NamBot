@@ -1,14 +1,14 @@
-import { ChannelType, EmbedBuilder, PermissionFlagsBits } from "discord.js";
-import type { Client } from "discord.js";
+import { EmbedBuilder } from "discord.js";
 import { log } from "./logger";
 import type { MusicReply } from "./music-command";
-import type { MusicVoice, VoiceTextOrigin } from "./music-voice";
+import type { MusicVoice, VoiceChatTarget } from "./music-voice";
+import type { ResolveVoiceChat } from "./music-voice-chat";
 import type { VoiceControlPreference } from "./voice-control-preference";
 import { isVoiceSkip } from "./voice-skip";
 import { VoiceTranscriber } from "./voice-transcriber";
 
-type VoiceAck=()=>Promise<void>;
-type ResolveAck=(origin:VoiceTextOrigin)=>Promise<VoiceAck|undefined>;
+type VoiceAck=()=>Promise<boolean>;
+type ResolveAck=(target:VoiceChatTarget)=>Promise<VoiceAck|undefined>;
 type Transcriber=Pick<VoiceTranscriber,"available"|"transcribe">;
 type Playback=Pick<MusicVoice,"onSpeaker"|"onHostChanged"|"prepareVoiceCommand"|"privacyChanged"|"hostId"|"channelId">;
 export type VoiceControlMode="opt-in"|"opt-out"|"status"|"usage";
@@ -17,24 +17,21 @@ export function isVoiceControlMode(value:string|null|undefined):value is VoiceCo
   return value==="opt-in"||value==="opt-out"||value==="status"||value==="usage";
 }
 
-export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
-  return async origin=>{
-    if(origin.guild!==guild||!client.user)return;
-    const channel=await client.channels.fetch(origin.channel);
-    if(channel?.type!==ChannelType.GuildText||channel.guildId!==guild||channel.id!==origin.channel||
-      !channel.permissionsFor(client.user)?.has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.SendMessages]))return;
-    return async()=>{await channel.send({content:"Skipped the current track.",allowedMentions:{parse:[]}});};
+export function resolveVoiceAck(resolve:ResolveVoiceChat):ResolveAck {
+  return async target=>{
+    const send=await resolve(target);
+    if(send)return ()=>send({content:"Skipped the current track.",visible:true});
   };
 }
 
-const instructions="While you host playback, say only `skip`. NamBot acknowledges a successful skip in the text channel where that track was requested.";
+const instructions="While you host playback, say only `skip`. NamBot acknowledges a successful skip in the current voice channel’s text chat.";
 
 function usage():MusicReply{
   const embed=new EmbedBuilder().setColor(0x5865f2).setTitle("Voice control")
     .setDescription("Only the current playback host can use voice control, and only after opting in.")
     .addFields(
-      {name:"Opt in",value:"Use `/music voice-control opt-in` or choose **Opt in** in `/music dashboard`. Start playback from a regular server text channel. Only the opted-in host’s short clips are transcribed locally; audio and transcripts aren’t kept."},
-      {name:"Skip the current track",value:"While you host and the music is playing, say just **skip**, one word. A successful skip is confirmed in the original text channel for that track, not in a DM."},
+      {name:"Opt in",value:"Use `/music voice-control opt-in` or choose **Opt in** in `/music dashboard`. Join a regular voice channel before starting playback. Only the opted-in host’s short clips are transcribed locally; audio and transcripts aren’t kept."},
+      {name:"Skip the current track",value:"While you host and the music is playing, say just **skip**, one word. A successful skip is confirmed in the active voice channel’s text chat, not in another channel or a DM."},
       {name:"Check or turn it off",value:"Use `/music voice-control status` to check your setting. `/music voice-control opt-out` stops processing your voice immediately."},
       {name:"Transfer hosting",value:"Use `/music transfer-host` to choose someone in the same voice channel. They must opt in separately. Hosting does not grant bot-owner permissions."},
     );
@@ -118,13 +115,13 @@ export class VoiceControl {
       finally{packets.length=0;}
       if(!attempt.valid())return;
       if(!isVoiceSkip(text)){this.diagnostic("voice_control_no_match");return;}
-      const acknowledge=await this.acknowledgement(attempt.origin).catch(()=>undefined);
+      const acknowledge=await this.acknowledgement(attempt.chat).catch(()=>undefined);
       if(!attempt.valid())return;
-      if(!acknowledge){log("warn","voice_control_origin_unavailable");return;}
+      if(!acknowledge){log("warn","voice_control_chat_unavailable");return;}
       if(!attempt.skip())return;
       this.nextCapture=Date.now()+2500;
       log("info","voice_track_skipped");
-      await acknowledge().catch(()=>log("warn","voice_control_ack_failed"));
+      if(!await acknowledge().catch(()=>false))log("warn","voice_control_ack_unavailable");
     } catch {
       if(!attempt.signal.aborted)log("warn","voice_transcription_failed");
     } finally {attempt.close();this.busy=false;}
