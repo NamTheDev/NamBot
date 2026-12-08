@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown, MessageFlags, StringSelectMenuBuilder } from "discord.js";
 import type {
-  ButtonInteraction, ChatInputCommandInteraction, InteractionEditReplyOptions, StringSelectMenuInteraction,
+  APIEmbed, ButtonInteraction, ChatInputCommandInteraction, InteractionEditReplyOptions, StringSelectMenuInteraction,
 } from "discord.js";
 import { cleanMusicText } from "./music-library";
 import type { Track } from "./music-library";
@@ -11,11 +11,13 @@ import type { MusicReply } from "./music-reply";
 type AlbumTrack=Track&{albumArtist?:string};
 type Component=ButtonInteraction|StringSelectMenuInteraction;
 export type AlbumSearchInteraction=ChatInputCommandInteraction|Component;
+type AlbumArt={image:NonNullable<APIEmbed["image"]>;files:NonNullable<MusicReply["files"]>};
 type Actions={
   may(i:AlbumSearchInteraction):boolean;
   load(i:AlbumSearchInteraction):Promise<readonly Track[]>;
   cached(i:AlbumSearchInteraction):readonly Track[];
   detail(i:AlbumSearchInteraction,id:string):Promise<MusicReply|undefined>;
+  cover(i:AlbumSearchInteraction,id:string):Promise<AlbumArt|undefined>;
   queueGuard(i:AlbumSearchInteraction):symbol|undefined;
   add(i:AlbumSearchInteraction,id:string,expected:symbol|undefined):{reply:MusicReply;added:boolean};
 };
@@ -28,7 +30,7 @@ type Panel={
   token:string; actor:string; guild:string; channel:string; message:string; busy:boolean;
   rev:number; albums:Album[]; view:View; offered:readonly (number|string)[]; pages:number; detail?:Detail;
 };
-type Frame={payload:InteractionEditReplyOptions;view:View;offered:readonly (number|string)[];pages:number};
+type Frame={payload:InteractionEditReplyOptions&{embeds:[APIEmbed]};view:View;offered:readonly (number|string)[];pages:number};
 
 const prefix="music-album:";
 const maxPanels=16;
@@ -109,8 +111,9 @@ export class MusicAlbumSearch {
           label:tag(album.title,100),value:String(slot),
           description:tag(album.artist+" · "+album.ids.length+" "+(album.ids.length===1?"track":"tracks"),100),
         })));
+      const description=albums.map((album,slot)=>(start+slot+1)+". "+md(album.title,96)+" · "+md(album.artist,45)).join("\n");
       return {view:{...view,page},pages,offered:albums.map((_album,slot)=>start+slot),payload:{
-        content:"",embeds:[{title:"Albums",color:0x5268c5,
+        content:"",embeds:[{title:"Albums",color:0x5268c5,description,
           footer:{text:"Page "+(page+1)+" of "+pages+" · "+panel.albums.length+" albums"}}],
         attachments:[],components:[
           new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu),...navigate(id,page,pages,false),
@@ -125,8 +128,7 @@ export class MusicAlbumSearch {
     if(visible.length)picker.addOptions(...visible.map(({track,index},slot)=>({
       label:tag(index+". "+trackTitle(track),100),value:String(slot),
     })));
-    const description=visible.map(({track,index})=>index+". "+md(tag(track.artist)||album.artist,120)+
-      " - "+md(album.title)+" - "+md(trackTitle(track))).join("\n");
+    const description=visible.map(({track,index})=>index+". "+md(trackTitle(track))).join("\n");
     return {view:{...view,page},pages,offered:visible.map(({track})=>track.id),payload:{
       content:"",embeds:[{title:md(album.title),color:0x5268c5,
         description:description||"These tracks are no longer in the index.",
@@ -224,7 +226,16 @@ export class MusicAlbumSearch {
         }
       }else if(next){
         const rev=panel.rev+1;
-        const frame=this.frame(panel,next,this.actions.cached(i),rev);
+        const cached=this.actions.cached(i),frame=this.frame(panel,next,cached,rev);
+        if(next.kind==="tracks"){
+          const first=currentRows(panel.albums[next.album]!,cached)[0]?.track;
+          const art=first?await this.actions.cover(i,first.id):undefined;
+          if(!this.live(i,panel))return true;
+          if(art){
+            frame.payload.embeds[0].image=art.image;
+            frame.payload.files=art.files;
+          }
+        }
         panel.rev=rev;
         panel.view=frame.view;
         panel.offered=frame.offered;

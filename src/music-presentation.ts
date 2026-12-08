@@ -14,6 +14,7 @@ export type MusicPresentation = { embeds: readonly APIEmbed[]; files?: readonly 
 const COLORS = { playing: 0x27834d, queued: 0x5268c5, search: 0x5268c5, queue: 0x5268c5 };
 const ART_NAME = "music-cover.jpg";
 const MAX_IMAGE = 512 * 1024;
+const MAX_SOURCE_PIXELS = 4096 * 4096;
 const MAX_LOCAL_SOURCE = 12 * 1024 * 1024;
 const MAX_RESULTS = 8;
 const ART_FILES = [
@@ -90,7 +91,7 @@ async function decodeCover(file: string, input: string, decoder?: string): Promi
     if (await realpath("/proc/self/fd/" + handle.fd) !== file || !info.isFile() ||
       (decoder && info.size > MAX_LOCAL_SOURCE)) return;
     const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-max_alloc", "33554432", "-filter_threads", "1",
-      "-threads", "1", "-max_pixels", "4194304", "-protocol_whitelist", "fd", "-probesize", "262144",
+      "-threads", "1", "-max_pixels", String(MAX_SOURCE_PIXELS), "-protocol_whitelist", "fd", "-probesize", "262144",
       "-analyzeduration", "200000", "-f", input, ...(decoder ? ["-c:v", decoder] : []), "-fd", "3", "-i", "fd:",
       "-map", decoder ? "0:v:0" : "0:v:disp:attached_pic:0", "-an", "-sn", "-dn", "-frames:v", "1",
       "-vf", "scale=w='min(512,iw)':h='min(512,ih)':force_original_aspect_ratio=decrease",
