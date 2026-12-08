@@ -14,9 +14,9 @@ import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
-const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_FRIEND_ID: keepFriend, KEEP_CODE_FILE: keepCodeFile } = await loadConfig();
-const keepAccess: KeepCodeAccess | null = keepFriend && keepCodeFile
-  ? {guildId: guild, ownerId: owner, friendId: keepFriend, file: keepCodeFile}
+const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_FRIEND_ID: keepFriend, KEEP_CODE_SIGNING_KEY_FILE: keepSigningKeyFile } = await loadConfig();
+const keepAccess: KeepCodeAccess | null = keepFriend && keepSigningKeyFile
+  ? {guildId: guild, ownerId: owner, friendId: keepFriend, file: keepSigningKeyFile}
   : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
