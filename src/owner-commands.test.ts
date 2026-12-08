@@ -12,7 +12,7 @@ const invalid=[
   {...dm,authorizingIntegrationOwners:{[Install.UserInstall]:"other"}},
   {...dm,user:{id:"another-user"}},
 ];
-const actions = ["host","mc","firefox","funnel-list","funnel-toggle","update"] as const;
+const actions = ["host","mc","firefox","funnel-list","update"] as const;
 
 test("registers one generic owner name for each install and retires old standalone ops, except the guild Keep code",()=>{
   expect(guildOwnerCommand.toJSON()).toMatchObject({name:"owner",default_member_permissions:"0",options:[]});
@@ -37,7 +37,8 @@ test("only the approved guild install and owner's personal install show enabled 
       const body=JSON.stringify(reply);
       for(const action of actions) expect(body).toContain('"owner:'+action+'"');
       expect(body).toContain("Toggle Firefox");
-      expect(body).not.toMatch(/owner:keep-code|Reveal/);
+      expect(body).toContain("List public links");
+      expect(body).not.toMatch(/owner:keep-code|owner:funnel-toggle|Toggle Keep public link|Reveal/);
     } else {
       expect(reply?.content).toBe("Not authorized.");
       expect(reply?.components).toBeUndefined();
@@ -56,6 +57,13 @@ test("every button rechecks the exact user and installation; old or disabled IDs
   for(const ctx of invalid) for(const a of actions)
     await replyOwnerControl({...ctx,...methods,customId:"owner:"+a},owner,guild,ops);
   await replyOwnerControl({...dm,...methods,customId:"owner:keep-code"},owner,guild,ops);
+  for(const ctx of [g,dm]){
+    const staleOps={...ops,"funnel-toggle":async()=>{called.push("retired toggle");}};
+    await replyOwnerControl({...ctx,...methods,customId:"owner:funnel-toggle",reply:async x=>{
+      expect(x.content).toBe("Control unavailable. Reopen the private menu.");
+      expect(x.flags).toBe(MessageFlags.Ephemeral);
+    }},owner,guild,staleOps);
+  }
   await replyOwnerControl({...dm,...methods,customId:"owner:firefox"},owner,guild,{});
   expect(called).toEqual([]);
   for(const ctx of [g,dm]) for(const a of actions)

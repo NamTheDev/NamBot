@@ -11,7 +11,7 @@ export const privateOwnerCommand = ownerCommand()
 
 const buttons = [
   [["host","Host status"],["mc","Toggle Minecraft"],["firefox","Toggle Firefox"]],
-  [["funnel-list","List public links"],["funnel-toggle","Toggle Keep public link"]],
+  [["funnel-list","List public links"]],
   [["update","Update & reboot"]],
 ] as const;
 type Operation = typeof buttons[number][number][0];

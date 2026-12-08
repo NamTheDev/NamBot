@@ -146,7 +146,6 @@ const ownerOperations: Operations={
   host:privateOperation(combinedStatus,()=>cooldowns.take("status")),
   mc:privateOperation(toggleMinecraft,()=>cooldowns.take("mc")),
   "funnel-list":privateOperation(()=>funnel("list")),
-  "funnel-toggle":privateOperation(()=>funnel("toggle","keep"),()=>cooldowns.take("funnel-toggle")),
   ...(firefoxPath?{firefox:privateOperation(()=>togglePrivateFirefox(firefoxPath),()=>cooldowns.take("firefox"))}:{}),
   ...(updateChannelId?{update:updateFromOwner}:{}),
 };
