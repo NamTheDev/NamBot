@@ -86,7 +86,7 @@ The configured owner runs normal music commands in the configured Discord server
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 - `/music transfer-host`: The current host can choose another human in the same voice channel. This transfers only session hosting, never owner privileges. No automatic handoff occurs; playback ends when the current host leaves.
 
-- `/music dashboard`: Open a private native Discord panel for available music actions. The panel expires after five minutes and belongs to the person who opened it. Existing slash commands remain available. Only the owner can use ordinary playback controls; a transferred host can open their own panel for voice settings and transfer.
+- `/music dashboard`: Open a private native Discord panel for available music actions. Only the person who opened the panel can use it. There is no bot-imposed countdown; opening a new panel replaces only that person’s previous one. If Discord dismisses it or NamBot restarts, open a new panel. Existing slash commands remain available. Only the owner can use ordinary playback controls; a transferred host can open their own panel for voice settings and transfer.
 
 Play and queue confirmations show the track title and available artist, album, duration and track metadata in an embed. The bot attaches approved local artwork if found. Search and Queue use inline fields for matching or upcoming tracks; the current track in Queue stays full width. Successful public actions post one message to the invoking regular guild text channel and clear the private loading response. Voice settings and Usage never post publicly.
 

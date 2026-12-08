@@ -29,7 +29,7 @@ export interface MusicDashboardActions {
 }
 
 type Panel = {
-  token: string; actor: string; channel: string; message: string; expires: number; busy: boolean;
+  token: string; actor: string; channel: string; message: string; busy: boolean;
   guards: Record<Guarded, MusicDashboardGuard>;
 };
 type Ticket =
@@ -38,7 +38,6 @@ type Ticket =
 
 const PREFIX = "music-dashboard:";
 const QUERY = "track-query";
-const SESSION_MS = 5 * 60_000;
 const LIMIT = 48;
 const mentions = { parse: [] as [] };
 const secret = () => randomBytes(12).toString("hex");
@@ -61,29 +60,38 @@ const readId = (customId: string) => /^music-dashboard:(panel|query|result):([a-
 export class MusicDashboard {
   private readonly panels = new Map<string, Panel>();
   private readonly tickets = new Map<string, Ticket>();
-  constructor(private readonly guild: string, private readonly actions: MusicDashboardActions, private readonly now = Date.now) {}
+  private readonly opening = new Set<string>();
+  constructor(private readonly guild: string, private readonly actions: MusicDashboardActions) {}
 
   private prune() {
-    for (const [key, panel] of this.panels) if (panel.expires <= this.now()) this.panels.delete(key);
-    while (this.panels.size >= LIMIT) this.panels.delete(this.panels.keys().next().value!);
-    for (const [key, ticket] of this.tickets) if (this.panels.get(ticket.panel.token) !== ticket.panel) this.tickets.delete(key);
-    while (this.tickets.size >= LIMIT) this.tickets.delete(this.tickets.keys().next().value!);
+    while (this.panels.size > LIMIT) this.panels.delete(this.panels.keys().next().value!);
+    for (const [key, ticket] of this.tickets) if (this.panels.get(ticket.panel.actor) !== ticket.panel) this.tickets.delete(key);
+    while (this.tickets.size > LIMIT) this.tickets.delete(this.tickets.keys().next().value!);
   }
 
   private open(i: MusicDashboardInteraction) { return i.guildId === this.guild && this.actions.mayOpen(i); }
   private matches(i: Component, panel: Panel, expectedMessage: string) {
-    return this.panels.get(panel.token) === panel && panel.expires > this.now() &&
+    return this.panels.get(panel.actor) === panel &&
       panel.actor === i.user.id && panel.channel === i.channelId && i.message?.id === expectedMessage && this.open(i);
   }
   private canRun(i: MusicDashboardInteraction, panel: Panel, action: Action) {
-    return this.panels.get(panel.token) === panel && panel.expires > this.now() &&
+    return this.panels.get(panel.actor) === panel &&
       this.open(i) && panel.actor === i.user.id && panel.channel === i.channelId && this.actions.may(i, action) &&
       (!guarded(action) || Object.is(panel.guards[action], this.actions.guard(i, action)));
   }
 
   async show(i: ChatInputCommandInteraction): Promise<void> {
     if (!this.open(i)) { await i.reply({ content: "Music is not available to you here.", flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
-    this.prune();
+    if (this.opening.has(i.user.id)) {
+      await i.reply({ content: "Your dashboard is already opening.", flags: MessageFlags.Ephemeral, allowedMentions: mentions });
+      return;
+    }
+    this.opening.add(i.user.id);
+    try { await this.showPanel(i); }
+    finally { this.opening.delete(i.user.id); }
+  }
+
+  private async showPanel(i: ChatInputCommandInteraction) {
     const token = secret();
     const guards = {
       skip: this.actions.guard(i, "skip"),
@@ -103,15 +111,16 @@ export class MusicDashboard {
     if (!components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
     const sent = await i.reply({ embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
-      .setDescription("Only you can use this panel. It expires after 5 minutes.\nUse the **Voice control** menu for the **Usage** guide.")],
+      .setDescription("Only you can use this panel. If Discord dismisses it, open /music dashboard again.\nUse the **Voice control** menu for the **Usage** guide.")],
       components, flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
     const message = sent.resource?.message ?? await i.fetchReply();
-    this.panels.set(token, { token, actor: i.user.id, channel: i.channelId, message: message.id,
-      expires: this.now() + SESSION_MS, busy: false, guards });
+    this.panels.delete(i.user.id);
+    this.panels.set(i.user.id, { token, actor: i.user.id, channel: i.channelId, message: message.id, busy: false, guards });
+    this.prune();
   }
 
   private async deny(i: Component) {
-    await i.reply({ content: "This music control is unavailable or expired. Open /music dashboard again.",
+    await i.reply({ content: "This music control is unavailable. Open /music dashboard again.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions });
   }
 
@@ -132,10 +141,9 @@ export class MusicDashboard {
 
   private async showQuery(i: ButtonInteraction, panel: Panel, action: "play" | "search") {
     if (!this.canRun(i, panel, action)) return this.deny(i);
-    this.prune();
-    if (this.panels.get(panel.token) !== panel) return this.deny(i);
     const token = secret();
     this.tickets.set(token, { kind: "query", panel, message: panel.message, action });
+    this.prune();
     const field = new TextInputBuilder().setCustomId(QUERY)
       .setStyle(TextInputStyle.Short).setMinLength(1).setMaxLength(120).setRequired(true);
     const modal = new ModalBuilder().setTitle(action === "play" ? "Find a track to play" : "Search music")
@@ -150,7 +158,7 @@ export class MusicDashboard {
     if (!query || query.length > 120) return this.deny(i);
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = () => this.canRun(i, panel, action);
-    const unavailable = () => i.editReply({ content: "This music control is unavailable or expired.", allowedMentions: mentions });
+    const unavailable = () => i.editReply({ content: "This music control is unavailable.", allowedMentions: mentions });
     if (!allowed()) { await unavailable(); return; }
     const found = await this.actions.find(i, query);
     if (!allowed()) { await unavailable(); return; }
@@ -164,14 +172,15 @@ export class MusicDashboard {
       await i.editReply({ content: offered.slice(0, 8).map(choice => "- " + escapeMarkdown(choice.name)).join("\n"), allowedMentions: mentions });
       return;
     }
-    this.prune();
-    if (!allowed()) { await unavailable(); return; }
     const id = secret();
     const select = new StringSelectMenuBuilder().setCustomId(PREFIX + "result:" + id).setPlaceholder("Choose a track to play")
       .setMinValues(1).setMaxValues(1).addOptions(...offered.map((choice, index) => ({ label: choice.name, value: String(index) })));
     const message = await i.editReply({ content: "Choose a match to play or queue.",
       components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select)], allowedMentions: mentions });
-    this.tickets.set(id, { kind: "result", panel, message: message.id, offered });
+    if (allowed()) {
+      this.tickets.set(id, { kind: "result", panel, message: message.id, offered });
+      this.prune();
+    }
   }
 
   async handle(i: Component): Promise<boolean> {
@@ -180,8 +189,8 @@ export class MusicDashboard {
     if (!parts) { await this.deny(i); return true; }
     const [, kind, token, action] = parts;
     if (kind === "panel") {
-      const panel = this.panels.get(token!);
-      if (!panel || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
+      const panel = this.panels.get(i.user.id);
+      if (!panel || panel.token !== token || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
       if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
       else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop")) await this.run(i, panel, { action });
       else if (i.isStringSelectMenu() && action === "voice-control" && i.values.length === 1 &&
