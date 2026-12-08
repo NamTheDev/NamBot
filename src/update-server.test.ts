@@ -1,4 +1,4 @@
-import { formatBootSummary, formatSystemOperation, updateCommand } from "./update-server";
+import { bootCompletionNotice, formatSystemOperation, updateCommand } from "./update-server";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -179,8 +179,7 @@ test("formats lifecycle posts with the requested label and readable code lines",
 });
 
 
-test("post-reboot completion shows only the timestamp, result, and uptime", () => {
-  expect(formatSystemOperation(formatBootSummary(59), 1796655410000)).toBe(
-    "**[SYSTEM OPERATION]**: <t:1796655410:f>\n`Server is updated. NamBot is back online. Server uptime: under a minute.`");
-  expect(formatBootSummary(180)).toEndWith("Server uptime: 3 min.");
+test("post-reboot completion shows only the timestamp and result", () => {
+  expect(formatSystemOperation(bootCompletionNotice, 1796655410000)).toBe(
+    "**[SYSTEM OPERATION]**: <t:1796655410:f>\n`Server is updated. NamBot is back online.`");
 });

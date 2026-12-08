@@ -1,6 +1,5 @@
-import { uptime } from "node:os";
 import { createFunnelControl, funnelCommand } from "./funnel-command";
-import { consumeStartupNotice, formatBootSummary, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
+import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
@@ -59,7 +58,7 @@ async function checkStartupNotice() {
     await consumeStartupNotice(async (message,nonce)=>{
       const channel = await updateChannel();
       await channel.send({content:formatSystemOperation(message),nonce,enforceNonce:true,allowedMentions:noticeMentions});
-      await channel.send({content:formatSystemOperation(formatBootSummary(uptime())),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
+      await channel.send({content:formatSystemOperation(bootCompletionNotice),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
     });
   } catch { log("warn","maintenance_startup_notice_failed"); }
   finally { checkingStartup = false; }
