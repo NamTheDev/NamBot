@@ -17,6 +17,6 @@
     "check": "tsc --noEmit",
     "test:integration": "bun test tests/integration",
     "notify:maintenance": "bun scripts/maintenance-notice.ts",
-    "check:bend": "bash scripts/check-tictactoe-bend.sh"
+    "check:bend": "bash scripts/check-autoresponse-bend.sh"
   }
 }

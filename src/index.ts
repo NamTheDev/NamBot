@@ -10,8 +10,9 @@ import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code
 import { RevealStore } from "./reveal";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { TicTacToeCommands, isTicTacToeButton, ticTacToeCommand } from "./tictactoe-command";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { AutoResponses, autoresponseCommand } from "./autoresponse";
+import { fileURLToPath } from "node:url";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "help" | "minecraft" | "bot";
@@ -20,7 +21,11 @@ const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSignin
 const keepAccess: KeepCodeAccess | null = keepSigningKeyFile ? {guildId:guild,ownerId:owner,file:keepSigningKeyFile} : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
-const ticTacToe = new TicTacToeCommands();
+const plainAutoresponses = Bun.env.AUTORESPONSE_ALLOW_PLAIN === "true";
+const autoresponses = await AutoResponses.open(fileURLToPath(new URL("../state/autoresponses.json", import.meta.url)), guild, plainAutoresponses).catch(()=>{
+  log("warn", "autoresponse_state_unavailable");
+  return null;
+});
 const firefoxPath=firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH);
 const funnel = createFunnelControl();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
@@ -31,7 +36,10 @@ const commands = [
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
 let activity: string = nextActivity();
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates], presence:codePresence(activity) });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages,
+  ...(plainAutoresponses ? [GatewayIntentBits.MessageContent] : [])],
+  makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
+  presence:codePresence(activity) });
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -95,8 +103,8 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
-    try { await target.commands.create(ticTacToeCommand.toJSON()); log("info", "tictactoe_registered"); }
-    catch { log("warn", "tictactoe_registration_failed"); }
+    try { await target.commands.create(autoresponseCommand.toJSON()); log("info", "autoresponse_registered"); }
+    catch { log("warn", "autoresponse_registration_failed"); }
     await target.commands.create(guildOwnerCommand.toJSON());
     if (keepAccess) await target.commands.create({...keepCodeCommand.toJSON(),default_member_permissions:"0"});
     for (const [, command] of await target.commands.fetch()) {
@@ -109,7 +117,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/tictactoe** — Play NamBot or invite another player.";
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/autoresponse** — Manage saved automatic replies in this channel.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -159,14 +167,17 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
-  if ((i.isButton() && isTicTacToeButton(i.customId)) ||
-      (i.isChatInputCommand() && i.commandName === "tictactoe")) {
+  if (i.isChatInputCommand() && i.commandName === "autoresponse") {
+    if (i.commandGuildId !== guild || i.guildId !== guild || !ownerAccess(i,owner,guild)) {
+      await i.reply(privateReply("Not authorized.")).catch(()=>{});
+      return;
+    }
     try {
-      if (i.isButton()) await ticTacToe.move(i);
-      else if (client.user) await ticTacToe.start(i, guild, owner, client.user.id);
+      if (autoresponses) await autoresponses.command(i);
+      else await i.reply(privateReply("The response rule store is unavailable."));
     } catch {
-      log("warn", "tictactoe_interaction_failed");
-      if (!i.replied && !i.deferred) await i.reply(privateReply("The game couldn’t update. Please try again.")).catch(()=>{});
+      log("warn", "autoresponse_command_failed");
+      if (!i.replied && !i.deferred) await i.reply(privateReply("Unable to update response rules.")).catch(()=>{});
     }
     return;
   }
@@ -246,6 +257,11 @@ client.on(Events.InteractionCreate, async i=>{
   } catch {
     log("error", "command_failed", {command, duration_ms: Math.round(performance.now()-started)});
     if(i.deferred) await i.editReply("Command failed. Check the server locally.").catch(()=>{});
+  }
+});
+client.on(Events.MessageCreate, message=>{
+  if (autoresponses && client.user) {
+    void autoresponses.message(message, client.user.id).catch(()=>log("warn", "autoresponse_send_failed"));
   }
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {

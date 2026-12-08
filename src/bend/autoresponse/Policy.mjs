@@ -177,15 +177,33 @@ function io_eff(k, run) {
 // Program
 // =======
 
-function $place(_cell_0, _mark_0) {
-  if (_cell_0.$ === "Empty") {
-    return _mark_0;
-  } else if (_cell_0.$ === "Cross") {
-    return {$: "Cross"};
+function $decide(_human_0, _cooling_0, _rule_0, _address_0, _plain_0) {
+  if (_human_0.$ === "No") {
+    return {$: "Ignore"};
   } else {
-    return {$: "Nought"};
+    if (_cooling_0.$ === "Yes") {
+      return {$: "Ignore"};
+    } else {
+      if (_rule_0.$ === "Missing") {
+        return {$: "Ignore"};
+      } else if (_rule_0.$ === "Disabled") {
+        return {$: "Ignore"};
+      } else {
+        if (_address_0.$ === "NotAddressed") {
+          return {$: "Ignore"};
+        } else if (_address_0.$ === "Direct") {
+          return {$: "Reply"};
+        } else {
+          if (_plain_0.$ === "No") {
+            return {$: "Ignore"};
+          } else {
+            return {$: "Reply"};
+          }
+        }
+      }
+    }
   }
 }
 export default {
-  "place": run_lib((a0,a1) => run_loop($place(a0,a1)), 2),
+  "decide": run_lib((a0,a1,a2,a3,a4) => run_loop($decide(a0,a1,a2,a3,a4)), 5),
 };
