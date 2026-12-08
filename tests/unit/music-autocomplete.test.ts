@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { MusicLibrary, scanMusic, type Track } from "../../src/music-library";
+import { MusicLibrary, parseProbeTags, scanMusic, type Track } from "../../src/music-library";
 import { musicChoices } from "../../src/music-autocomplete";
 
 let root: string;
@@ -85,4 +85,19 @@ test("autocomplete ranks an exact title, uses only opaque IDs, and bounds the ch
   expect(JSON.stringify(choices)).not.toContain("/never expose/path");
   expect(musicChoices(tracks, "")).toHaveLength(25);
   expect(musicChoices(tracks, "x".repeat(121))).toEqual([]);
+});
+
+test("reads the precise tags without using a file or encoder creation timestamp", () => {
+  const parsed=parseProbeTags(JSON.stringify({format:{duration:"491.2",tags:{
+    TITLE:"Title", ARTIST:"Band", ALBUM:"Album", ALBUM_ARTIST:"Different credits",
+    COMPOSER:"Composer", GENRE:"Genre", DATE:"1993-4-20", RELEASE_DATE:"1993-04-22",
+    recording_date:"1992-11-04T12:00:00Z", originaldate:"1992", creation_time:"2026-12-09T01:00:00Z",
+  }}}));
+  expect(parsed).toMatchObject({title:"Title",artist:"Band",album:"Album",albumArtist:"Different credits",
+    composer:"Composer",genre:"Genre",durationSeconds:491.2,taggedDate:"1993-04-20",releaseDate:"1993-04-22",
+    recordedDate:"1992-11-04",originalReleaseDate:"1992",year:1993});
+  expect(parseProbeTags(JSON.stringify({format:{tags:{release_date:"2023-02-29",recorded_date:"2024-04-31",creation_time:"2026-12-09",date:"1993"}}})))
+    .toEqual({taggedDate:"1993",year:1993});
+  expect(parseProbeTags(JSON.stringify({format:{tags:{date:"1993-04",recorded_date:"2024-02-29"}}})))
+    .toEqual({taggedDate:"1993-04",recordedDate:"2024-02-29",year:1993});
 });

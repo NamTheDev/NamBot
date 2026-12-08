@@ -10,7 +10,11 @@ export const INPUT_FORMATS: Readonly<Record<string, string>> = {
   ".opus": "ogg", ".wav": "wav", ".aac": "aac",
 };
 
-type Tags = { title?: string; artist?: string; album?: string; durationSeconds?: number; year?: number; disc?: number; trackNumber?: number };
+type Tags = {
+  title?: string; artist?: string; album?: string; albumArtist?: string; composer?: string; genre?: string;
+  durationSeconds?: number; year?: number; disc?: number; trackNumber?: number;
+  taggedDate?: string; releaseDate?: string; recordedDate?: string; originalReleaseDate?: string;
+};
 export type Track = Tags & { id: string; label: string; path: string; format: string };
 
 function within(root: string, target: string) {
@@ -101,10 +105,25 @@ export function findTracks(tracks: readonly Track[], query: string, limit = Infi
   return match;
 }
 
-const TAG_FIELDS = ["title", "artist", "album", "album_artist", "date", "year", "originaldate", "disc", "discnumber", "track", "tracknumber"];
+const DATE_TAGS = {
+  release: ["release_date", "releasedate", "date_released", "release_time"],
+  recorded: ["recording_date", "recordingdate", "recorded_date", "recordeddate", "date_recorded", "recording_time"],
+  original: ["originaldate", "original_date", "original_release_date", "originalreleasedate"],
+};
+const TAG_FIELDS = ["title", "artist", "album", "album_artist", "albumartist", "composer", "genre", "date", "year",
+  ...Object.values(DATE_TAGS).flat(), "disc", "discnumber", "track", "tracknumber"];
 const tagNumber = (value: string | undefined) => Number(value?.match(/^(\d{1,3})(?:\s*\/\s*\d{1,3})?$/)?.[1]) || undefined;
 
-function parseProbeTags(stdout: string): Tags {
+function tagDate(value: string | undefined): string | undefined {
+  const match=value?.match(/^([1-9]\d{3})(?:([-/.])(\d{1,2})(?:\2(\d{1,2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?)?)?$/i);
+  if(!match)return;
+  const [,year,,month,day]=match;
+  if(month&&(Number(month)<1||Number(month)>12))return;
+  if(day&&(Number(day)<1||Number(day)>new Date(Date.UTC(Number(year),Number(month),0)).getUTCDate()))return;
+  return [year,month?.padStart(2,"0"),day?.padStart(2,"0")].filter(Boolean).join("-");
+}
+
+export function parseProbeTags(stdout: string): Tags {
   const parsed = JSON.parse(stdout) as { format?: { tags?: unknown; duration?: unknown }; streams?: { tags?: unknown }[] };
   const fields = new Map<string, string>();
   const sources = [parsed?.format?.tags, ...(Array.isArray(parsed?.streams) ? parsed.streams.map(stream => stream?.tags) : [])];
@@ -117,14 +136,23 @@ function parseProbeTags(stdout: string): Tags {
       if (value) fields.set(key, value);
     }
   }
-  const title = fields.get("title"), artist = fields.get("artist") ?? fields.get("album_artist"), album = fields.get("album");
+  const albumArtist = fields.get("album_artist") ?? fields.get("albumartist");
+  const title = fields.get("title"), artist = fields.get("artist") ?? albumArtist, album = fields.get("album");
+  const composer = fields.get("composer"), genre = fields.get("genre");
+  const firstDate = (keys: string[]) => keys.map(key => tagDate(fields.get(key))).find(Boolean);
+  const taggedDate = tagDate(fields.get("date"));
+  const releaseDate = firstDate(DATE_TAGS.release);
+  const recordedDate = firstDate(DATE_TAGS.recorded);
+  const originalReleaseDate = firstDate(DATE_TAGS.original);
   const rawDuration = parsed?.format?.duration;
   const duration = typeof rawDuration === "string" && /^\d+(?:\.\d+)?$/.test(rawDuration) ? Number(rawDuration) : NaN;
-  const year = Number([fields.get("date"), fields.get("year"), fields.get("originaldate")]
-    .map(value => value?.match(/^([1-9]\d{3})(?:$|[-/.])/)?.[1]).find(Boolean)) || undefined;
+  const year = Number((releaseDate ?? taggedDate ?? tagDate(fields.get("year")) ?? originalReleaseDate)?.slice(0,4)) || undefined;
   const disc = tagNumber(fields.get("disc") ?? fields.get("discnumber"));
   const trackNumber = tagNumber(fields.get("track") ?? fields.get("tracknumber"));
   return { ...(title ? { title } : {}), ...(artist ? { artist } : {}), ...(album ? { album } : {}),
+    ...(albumArtist ? { albumArtist } : {}), ...(composer ? { composer } : {}), ...(genre ? { genre } : {}),
+    ...(taggedDate ? { taggedDate } : {}), ...(releaseDate ? { releaseDate } : {}), ...(recordedDate ? { recordedDate } : {}),
+    ...(originalReleaseDate ? { originalReleaseDate } : {}),
     ...(Number.isFinite(duration) && duration > 0 && duration <= 86_400 ? { durationSeconds: duration } : {}),
     ...(year ? { year } : {}), ...(disc ? { disc } : {}), ...(trackNumber ? { trackNumber } : {}) };
 }
