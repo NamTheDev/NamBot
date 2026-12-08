@@ -39,7 +39,7 @@ Only the configured owner can manage rules, only in the configured server. Each 
 - `/autoresponse create trigger:<phrase> reply:<text>` saves an enabled rule. Triggers match the whole message, ignoring case and repeated spaces.
 - `/autoresponse remove trigger:<phrase>` removes the rule.
 - `/autoresponse list` shows the channel’s saved trigger names and on/off states.
-- `/autoresponse toggle trigger:<phrase> enabled:<true|false>` changes a rule without deleting it.
+- `/autoresponse toggle trigger:<phrase> enabled:<true|false>` changes a rule without deleting it. Remove and toggle suggest triggers only from the current channel.
 
 By default, the phrase must follow a direct NamBot mention. For plain phrases too, enable **Message Content Intent** in the bot’s Discord Developer Portal and set `AUTORESPONSE_ALLOW_PLAIN=true` locally before restarting. Discord may provide content from other visible guild channels when that intent is enabled; NamBot skips channels without active rules before reading the content. Bot, webhook and system messages are ignored. There are no preconfigured rules. A person can receive at most one automatic reply per channel per 30 seconds in a running process, and the reply does not ping anyone. Rule state is stored locally in `state/autoresponses.json`; incoming messages are not written there.
 
@@ -81,8 +81,8 @@ Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of
 
 Only the configured owner can run music commands in the configured Discord server. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
 
-- `/music search query`: Find an artist, album, or track.
-- `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Use a track ID returned by search to resolve multiple matches.
+- `/music search query`: Find an artist, album, or track. Query autocomplete shows matching tracks from the local index.
+- `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Choose a track from autocomplete or use a track ID returned by search to resolve multiple matches.
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
@@ -91,7 +91,7 @@ The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 s
 ### Owner voice controls
 
 - In the configured server, open `/music voice-control`. Choose **Opt in**, **Opt out**, or **Status**. Direct voice control starts off; opt-in and opt-out persist locally across restarts in `state/voice-control`. No guest or other member is processed. Opting out cancels in-flight recognition immediately. The retired `/voice-suggestions` command and settings do not authorize direct voice commands.
-- Start music with `/music play` in a regular guild text channel while in a regular voice channel. Say **skip**, **skip this song**, **skip the song**, **skip this track**, or **next track**. Only a whole, allowlisted phrase is accepted. It skips directly if you are still eligible and the same track is playing, then acknowledges in the exact text channel where that track was requested. There are no DMs or fallback channels. If the origin cannot be verified or the bot cannot post there, it does not skip.
+- Start music with `/music play` in a regular guild text channel while in a regular voice channel. Say only **skip**. A longer phrase, repetition, or negation is ignored. NamBot checks that the exact opted-in Discord account is also the host that started playback. It skips directly if that account is still eligible and the same track is playing, then acknowledges in the exact text channel where that track was requested. There are no DMs or fallback channels. If the origin cannot be verified or the bot cannot post there, it does not skip.
 - Whisper transcribes one bounded owner clip at a time while music plays; no language model classifies or acts on it. Temporary files use private RAM-backed storage and are removed afterward. Audio and transcripts are not retained, sent to a cloud service, or logged. Manual `/music skip` is still available.
 - Successful music commands in regular guild text channels are visible there. Authorization failures and errors remain private; output does not include paths or credentials.
 

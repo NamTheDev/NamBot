@@ -22,11 +22,13 @@ export function ffmpegArgs(path: string, format: string) {
 }
 
 export type VoiceTextOrigin = Readonly<{ guild: string; channel: string }>;
+export type PlaybackRequest = Readonly<{ host: string; receive: boolean; origin?: VoiceTextOrigin }>;
 type QueueEntry = { track: Track; origin?: VoiceTextOrigin };
 
 type Session = {
   channel: string;
   guild: string;
+  host: string;
   connection: VoiceConnection;
   player: AudioPlayer;
   queue: QueueEntry[];
@@ -40,6 +42,7 @@ type Session = {
 
 export interface VoiceAttempt {
   readonly signal: AbortSignal;
+  readonly host: string;
   readonly origin: VoiceTextOrigin;
   valid(): boolean;
   skip(): boolean;
@@ -54,8 +57,9 @@ export class MusicVoice {
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
 
-  async enqueue(channel: VoiceChannel, track: Track, receive=false, origin?:VoiceTextOrigin): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
-    if (!this.root) return "unavailable";
+  async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {
+    if(!this.root||!request.host)return "unavailable";
+    const {host,receive,origin}=request;
     const entry:QueueEntry={track,origin};
     let s = this.session;
     const action=Policy.voice_enqueue(bit(!!s && s.channel!==channel.id),
@@ -74,7 +78,7 @@ export class MusicVoice {
       selfDeaf: !receive, selfMute: false, daveEncryption: true,
     });
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    s = { channel: channel.id, guild: channel.guild.id, connection, player, queue: [entry], ready: false, generation: 0 };
+    s = { channel: channel.id, guild: channel.guild.id, host, connection, player, queue: [entry], ready: false, generation: 0 };
     const current = s;
     this.session = current;
     if(receive){
@@ -115,15 +119,15 @@ export class MusicVoice {
 
   prepareVoiceCommand(speaker:string, eligible:()=>boolean):VoiceAttempt|undefined {
     const s=this.session, origin=s?.track?.origin;
-    if(this.attempt||!s||!origin||origin.guild!==s.guild||!s.ready||s.connection.joinConfig.selfDeaf||
+    if(this.attempt||!s||s.host!==speaker||!origin||origin.guild!==s.guild||!s.ready||s.connection.joinConfig.selfDeaf||
       s.player.state.status!==AudioPlayerStatus.Playing||!eligible())return;
     const generation=s.generation, controller=new AbortController();
     let started=false;
-    const stillCurrent=()=>this.session===s&&s.generation===generation&&!!s.track&&s.ready&&
+    const stillCurrent=()=>this.session===s&&s.host===speaker&&s.generation===generation&&!!s.track&&s.ready&&
       s.connection.state.status===VoiceConnectionStatus.Ready&&s.player.state.status===AudioPlayerStatus.Playing&&eligible();
     const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&stillCurrent();
     const attempt:VoiceAttempt={
-      signal:controller.signal,origin,valid,
+      signal:controller.signal,host:s.host,origin,valid,
       skip:()=>valid()&&this.skip(),
       capture:async()=>{
         if(started||!valid())return;

@@ -4,15 +4,16 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import { MusicLibrary } from "./music-library";
 import type { Track } from "./music-library";
 import { MusicVoice } from "./music-voice";
+import { musicChoices } from "./music-autocomplete";
 import type { VoiceControl } from "./voice-control";
 import { log } from "./logger";
 
 export const musicCommand = new SlashCommandBuilder()
   .setName("music").setDescription("Play local Jellyfin music in Discord voice")
   .addSubcommand(c => c.setName("search").setDescription("Find tracks in the local library")
-    .addStringOption(o => o.setName("query").setDescription("Song, artist, or album").setRequired(true).setMinLength(1).setMaxLength(120)))
+    .addStringOption(o => o.setName("query").setDescription("Song, artist, or album").setRequired(true).setMinLength(1).setMaxLength(120).setAutocomplete(true)))
   .addSubcommand(c => c.setName("play").setDescription("Play or queue a local track")
-    .addStringOption(o => o.setName("query").setDescription("Track ID from search, or a unique match").setRequired(true).setMinLength(1).setMaxLength(120)))
+    .addStringOption(o => o.setName("query").setDescription("Track ID from search, or a unique match").setRequired(true).setMinLength(1).setMaxLength(120).setAutocomplete(true)))
   .addSubcommand(c => c.setName("queue").setDescription("Show what is playing and what is next"))
   .addSubcommand(c => c.setName("skip").setDescription("Skip the current track"))
   .addSubcommand(c => c.setName("stop").setDescription("Stop playback, clear the queue, and leave voice"))
@@ -33,6 +34,12 @@ export class MusicCommands {
   constructor(root: string | undefined) {
     this.library = new MusicLibrary(root);
     this.voice = new MusicVoice(root);
+    this.library.warm();
+  }
+
+  autocomplete(query:string){
+    this.library.warm();
+    return musicChoices(this.library.cachedTracks(),query);
   }
 
   async run(i:ChatInputCommandInteraction,allowedGuild:string,
@@ -75,7 +82,7 @@ export class MusicCommands {
       return reply("I need View Channel, Connect, and Speak in your voice channel.");
     }
     const origin=i.channel?.type===ChannelType.GuildText?{guild:i.guildId,channel:i.channelId}:undefined;
-    const status=await this.voice.enqueue(channel,first,control.available,origin);
+    const status=await this.voice.enqueue(channel,first,{host:i.user.id,receive:control.available,origin});
     if(status==="started"){
       const tip=control.available&&origin
         ?control.enabled?"\nVoice controls are on. Say “skip” while this track plays.":"\nUse /music voice-control to opt in to voice controls."

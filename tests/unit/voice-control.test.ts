@@ -7,17 +7,14 @@ import type { Client } from "discord.js";
 import { VoiceControl, resolveVoiceAck } from "../../src/voice-control";
 import { voiceControlPreference } from "../../src/voice-control-preference";
 import type { MusicVoice, VoiceTextOrigin } from "../../src/music-voice";
-import { isVoiceSkip, voiceSkipPhrases } from "../../src/voice-skip";
+import { isVoiceSkip } from "../../src/voice-skip";
 
-test("only the whole documented skip phrases are eligible",()=>{
-  for(const phrase of voiceSkipPhrases){
-    expect(isVoiceSkip(phrase),phrase).toBe(true);
-    expect(isVoiceSkip("  "+phrase.toUpperCase()+"!?  "),phrase).toBe(true);
-  }
+test("the spoken command is one word; only surrounding whitespace, case and terminal punctuation are ignored",()=>{
+  for(const phrase of ["skip"," SKIP! ", "skip.", "Skip ?!"])expect(isVoiceSkip(phrase),phrase).toBe(true);
   for(const phrase of [
-    "","escape","don't skip","skip this song no wait","I said skip this song","how do I skip this song?",
-    "skip, skip this song","maybe next track","please skip","skip this song and stop","NamBot, skip",
-    '"skip"',"s".repeat(81),
+    "","escape","don't skip","skip this song","skip the song","skip this track","next track","skip skip",
+    "skip this song no wait","I said skip this song","how do I skip?","skip, skip","maybe skip","please skip",
+    "skip and stop","NamBot, skip",'"skip"',"s".repeat(81),
   ])expect(isVoiceSkip(phrase),phrase).toBe(false);
 });
 
@@ -39,7 +36,7 @@ test("direct voice is default-off and only the private state controls restarts",
 });
 
 function fixture(opts:{
-  enabled?:boolean; text?:string; validOrigin?:boolean;
+  enabled?:boolean; text?:string; validOrigin?:boolean; host?:string;
   resolveOrigin?:()=>void;
   transcribe?:(signal:AbortSignal)=>Promise<string>;
 }={}){
@@ -57,7 +54,7 @@ function fixture(opts:{
       active=token;
       const valid=()=>state.track&&!token.signal.aborted&&eligible();
       return {
-        signal:token.signal,origin:trackOrigin,valid,
+        signal:token.signal,host:opts.host??"owner",origin:trackOrigin,valid,
         async capture(){
           state.captures++;
           return [Buffer.from([0xf8,0xff,0xfe])];
@@ -105,6 +102,14 @@ test("only the opted-in owner can skip and a single acknowledgement goes to that
   expect(f.notices).toEqual([f.trackOrigin]);
   await f.speak();
   expect(f.state.skips).toBe(1);
+});
+
+test("an owner who did not start playback is not transcribed",async()=>{
+  const f=fixture({host:"different-host"});
+  await f.speak();
+  expect(f.state.captures).toBe(0);
+  expect(f.state.transcribed).toBe(0);
+  expect(f.state.skips).toBe(0);
 });
 
 test("ordinary speech, unverified routes and a replaced track never execute a skip",async()=>{

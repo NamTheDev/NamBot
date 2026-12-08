@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { findTracks, MusicLibrary, scanMusic, validateTrack } from "../../src/music-library";
 import { musicCommand, MusicCommands } from "../../src/music-command";
 import { ChannelType, type ChatInputCommandInteraction } from "discord.js";
+import { AudioPlayerStatus, VoiceConnectionStatus } from "@discordjs/voice";
 import { ffmpegArgs, MusicVoice } from "../../src/music-voice";
 
 let folder: string;
@@ -89,9 +90,10 @@ test("music uses the exact requesting guild text channel for each track; public 
   await track("Artist/Album/00 - My Song.m4a");
   const music=new MusicCommands(root);
   const origins:unknown[]=[];
-  music.voice.enqueue=async (_voice,_track,receive,origin)=>{
-    expect(receive).toBe(true);
-    origins.push(origin);
+  music.voice.enqueue=async (_voice,_track,request)=>{
+    expect(request.receive).toBe(true);
+    expect(request.host).toBe("owner");
+    origins.push(request.origin);
     return origins.length===1?"started":"queued";
   };
   const control={
@@ -117,4 +119,22 @@ test("music uses the exact requesting guild text channel for each track; public 
   expect((await music.run(command("queue"),"guild",control)).visible).toBe(true);
   expect((await music.run(command("search","text-a","missing"),"guild",control)).visible).toBe(false);
   expect((await music.run(command("play"),"other-guild",control)).visible).toBe(false);
+});
+
+
+test("voice attempts bind the exact playback host and generation without initiating audio",()=>{
+  const voice=new MusicVoice(root);
+  const session={host:"original-host",guild:"guild",channel:"voice",ready:true,generation:1,
+    track:{origin:{guild:"guild",channel:"track-text"}},
+    connection:{joinConfig:{selfDeaf:false},state:{status:VoiceConnectionStatus.Ready}},
+    player:{state:{status:AudioPlayerStatus.Playing}}};
+  (voice as unknown as {session:typeof session}).session=session;
+  expect(voice.prepareVoiceCommand("another-speaker",()=>true)).toBeUndefined();
+  expect(voice.prepareVoiceCommand("original-host",()=>false)).toBeUndefined();
+  const attempt=voice.prepareVoiceCommand("original-host",()=>true)!;
+  expect(attempt.host).toBe("original-host");
+  expect(attempt.valid()).toBe(true);
+  session.generation++;
+  expect(attempt.valid()).toBe(false);
+  attempt.close();
 });
