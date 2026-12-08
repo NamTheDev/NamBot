@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findTracks, MusicLibrary, scanMusic, validateTrack } from "../../src/music-library";
-import { musicCommand, MusicCommands } from "../../src/music-command";
-import { ApplicationIntegrationType, ChannelType, InteractionContextType, type ChatInputCommandInteraction } from "discord.js";
+import { musicAction, musicCommand, MusicCommands } from "../../src/music-command";
+import { ApplicationCommandOptionType, ApplicationIntegrationType, ChannelType, InteractionContextType, type ChatInputCommandInteraction } from "discord.js";
 import { AudioPlayerStatus, VoiceConnectionStatus } from "@discordjs/voice";
 import { ffmpegArgs, MusicVoice } from "../../src/music-voice";
 
@@ -104,7 +104,7 @@ test("music uses the exact requesting guild text channel for each track; public 
     return {inCachedGuild:()=>true,isChatInputCommand:()=>true,guildId:"guild",commandGuildId:"guild",context:InteractionContextType.Guild,
       authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
       channel:{type:ChannelType.GuildText,id,guildId:"guild"},channelId:id,user:{id:"owner"},
-      options:{getSubcommand:()=>kind,getString:()=>query},guild:{
+      options:{getSubcommandGroup:()=>null,getSubcommand:()=>kind,getString:()=>query},guild:{
         members:{me:{id:"bot"}},voiceStates:{cache:{get:()=>({channel:{
           type:ChannelType.GuildVoice,permissionsFor:()=>({has:()=>true}),
         }})}},
@@ -228,7 +228,7 @@ test("slash actions retain pre-defer track and session guards, even when playbac
     inCachedGuild:()=>true,isChatInputCommand:()=>true,context:InteractionContextType.Guild,
     guildId:"guild",commandGuildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id:owner},
     authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
-    options:{getSubcommand:()=>kind,getUser:()=>({id:guest})},
+    options:{getSubcommandGroup:()=>null,getSubcommand:()=>kind,getUser:()=>({id:guest})},
     guild:{voiceStates:{cache:voiceStates},members:{cache:new Map([[guest,member]])}},
   }) as unknown as ChatInputCommandInteraction;
   for(const action of ["skip","stop","transfer-host"] as const){
@@ -261,7 +261,7 @@ test("slash and dashboard Play do not join a voice channel abandoned while check
     inCachedGuild:()=>true,isChatInputCommand:()=>slash,context:InteractionContextType.Guild,
     guildId:"guild",commandGuildId:"guild",channelId:"text",channel:{id:"text",guildId:"guild",type:ChannelType.GuildText},
     authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},user:{id:owner},
-    options:{getSubcommand:()=>"play",getString:()=>"my song"},
+    options:{getSubcommandGroup:()=>null,getSubcommand:()=>"play",getString:()=>"my song"},
     guild:{
       voiceStates:{cache:{get:()=>requesterRoom?{channel:channel(requesterRoom)}:undefined}},
       members:{fetchMe:async()=>{await Promise.resolve();requesterRoom=nextRoom;return {id:"bot"};}},
@@ -281,4 +281,46 @@ test("slash and dashboard Play do not join a voice channel abandoned while check
   requesterRoom=nextRoom="stayed";
   expect((await music.run(interaction(true),scope,control)).visible).toBe(true);
   expect(joined).toEqual(["stayed"]);
+});
+
+test("voice control uses true subcommands and routes only supported group actions",()=>{
+  const group=musicCommand.toJSON().options?.find(option=>option.name==="voice-control");
+  expect(group?.type).toBe(ApplicationCommandOptionType.SubcommandGroup);
+  if(group?.type!==ApplicationCommandOptionType.SubcommandGroup)throw new Error("Missing voice control group");
+  expect(group.options?.map(option=>[option.name,option.type])).toEqual(
+    ["opt-in","opt-out","status","usage"].map(mode=>[mode,ApplicationCommandOptionType.Subcommand]),
+  );
+  const interaction=(group:string|null,sub:string|null)=>({
+    options:{getSubcommandGroup:()=>group,getSubcommand:()=>sub},
+  }) as unknown as ChatInputCommandInteraction;
+  for(const sub of ["opt-in","opt-out","status","usage"]){
+    expect(musicAction(interaction("voice-control",sub))).toBe("voice-control");
+  }
+  expect(musicAction(interaction(null,"skip"))).toBe("skip");
+  expect(musicAction(interaction(null,"dashboard"))).toBe("dashboard");
+  expect(musicAction(interaction(null,"voice-control"))).toBeNull();
+  expect(musicAction(interaction(null,"usage"))).toBeNull();
+  expect(musicAction(interaction("other","opt-in"))).toBeNull();
+  expect(musicAction(interaction("voice-control","play"))).toBeNull();
+});
+
+test("grouped slash actions pass the exact selected voice mode to shared controls",async()=>{
+  const owner="111111111111111111", scope={owner,guild:"guild"};
+  const music=new MusicCommands(root);
+  const seen:unknown[]=[];
+  const control={available:true,enabled:false,configure:(mode:string,actor:string)=>{
+    seen.push({mode,actor});
+    return {content:"Private",visible:true};
+  }};
+  for(const sub of ["opt-in","opt-out","status","usage"]){
+    const interaction={
+      inCachedGuild:()=>true,isChatInputCommand:()=>true,context:InteractionContextType.Guild,
+      guildId:"guild",commandGuildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id:owner},
+      authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
+      options:{getSubcommandGroup:()=>"voice-control",getSubcommand:()=>sub},
+      guild:{voiceStates:{cache:new Map()}},
+    } as unknown as ChatInputCommandInteraction;
+    expect(await music.run(interaction,scope,control)).toEqual({content:"Private",visible:false});
+  }
+  expect(seen).toEqual(["opt-in","opt-out","status","usage"].map(mode=>({mode,actor:owner})));
 });

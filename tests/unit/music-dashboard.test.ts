@@ -129,8 +129,12 @@ test("a search-only actor cannot use its results to play, and voice mode accepts
   expect(query[1]?.payload?.content).toContain("Example Track");
   expect(f.calls).toHaveLength(0);
   expect((await f.hit(mock({kind:"string",customId:voice,values:["self-deafen-all"]})))[0]?.kind).toBe("reply");
+  expect(JSON.stringify(payload?.components)).toContain('"value":"usage"');
   await f.hit(mock({kind:"string",customId:voice,values:["opt-out"]}));
-  expect(f.calls.map(c=>c.request)).toEqual([{action:"voice-control",mode:"opt-out"}]);
+  await f.hit(mock({kind:"string",customId:voice,values:["usage"]}));
+  expect(f.calls.map(c=>c.request)).toEqual([
+    {action:"voice-control",mode:"opt-out"},{action:"voice-control",mode:"usage"},
+  ]);
 });
 
 test("a host limited to voice preferences sees no owner control rows", async () => {

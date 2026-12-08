@@ -1,4 +1,4 @@
-import { ChannelType, PermissionFlagsBits } from "discord.js";
+import { ChannelType, EmbedBuilder, PermissionFlagsBits } from "discord.js";
 import type { Client } from "discord.js";
 import { log } from "./logger";
 import type { MusicReply } from "./music-command";
@@ -11,7 +11,11 @@ type VoiceAck=()=>Promise<void>;
 type ResolveAck=(origin:VoiceTextOrigin)=>Promise<VoiceAck|undefined>;
 type Transcriber=Pick<VoiceTranscriber,"available"|"transcribe">;
 type Playback=Pick<MusicVoice,"onSpeaker"|"onHostChanged"|"prepareVoiceCommand"|"privacyChanged"|"hostId"|"channelId">;
-export type VoiceControlMode="opt-in"|"opt-out"|"status";
+export type VoiceControlMode="opt-in"|"opt-out"|"status"|"usage";
+
+export function isVoiceControlMode(value:string|null|undefined):value is VoiceControlMode{
+  return value==="opt-in"||value==="opt-out"||value==="status"||value==="usage";
+}
 
 export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
   return async origin=>{
@@ -24,6 +28,18 @@ export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
 }
 
 const instructions="While you host playback, say only `skip`. NamBot acknowledges a successful skip in the text channel where that track was requested.";
+
+function usage():MusicReply{
+  const embed=new EmbedBuilder().setColor(0x5865f2).setTitle("Voice control")
+    .setDescription("Only the current playback host can use voice control, and only after opting in.")
+    .addFields(
+      {name:"Opt in",value:"Use `/music voice-control opt-in` or choose **Opt in** in `/music dashboard`. Start playback from a regular server text channel. Only the opted-in host’s short clips are transcribed locally; audio and transcripts aren’t kept."},
+      {name:"Skip the current track",value:"While you host and the music is playing, say just **skip**, one word. A successful skip is confirmed in the original text channel for that track, not in a DM."},
+      {name:"Check or turn it off",value:"Use `/music voice-control status` to check your setting. `/music voice-control opt-out` stops processing your voice immediately."},
+      {name:"Transfer hosting",value:"Use `/music transfer-host` to choose someone in the same voice channel. They must opt in separately. Hosting does not grant bot-owner permissions."},
+    );
+  return {content:"",visible:false,embeds:[embed.toJSON()]};
+}
 
 export class VoiceControl {
   private nextCapture=0;
@@ -52,6 +68,7 @@ export class VoiceControl {
     if(!isOwner&&(!channel||this.voice.hostId!==actor||!this.memberInVoice(actor,channel))){
       return {content:"Only the configured owner or current playback host can change their voice control setting.",visible:false};
     }
+    if(mode==="usage")return usage();
     if(mode==="opt-out"){
       let saved=true;
       if(isOwner)saved=this.preference.setEnabled(false);
@@ -59,7 +76,7 @@ export class VoiceControl {
       this.voice.privacyChanged();
       log(saved?"info":"warn",saved?"voice_control_opted_out":"voice_control_opt_out_not_saved");
       return saved
-        ?{content:"Voice controls are off for you. NamBot is no longer processing your voice.",visible:true}
+        ?{content:"Voice controls are off for you. NamBot is no longer processing your voice.",visible:false}
         :{content:"Voice controls are off for now, but the opt-out could not be saved. Check the setting before the next restart.",visible:false};
     }
     if(mode==="opt-in"){
@@ -68,11 +85,11 @@ export class VoiceControl {
       if(!isOwner)this.guestConsent=actor;
       log("info","voice_control_opted_in");
       const duration=isOwner?"while you host":"while you host this session";
-      return {content:"Voice controls are on for you "+duration+". NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions,visible:true};
+      return {content:"Voice controls are on for you "+duration+". NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions,visible:false};
     }
     if(!this.available)return {content:"Local speech recognition is unavailable.",visible:false};
     return {content:this.isOptedIn(actor)?"You’re opted in. "+instructions
-      :"Voice controls are off for you. Choose Opt in in `/music voice-control`.",visible:true};
+      :"Voice controls are off for you. Use `/music voice-control opt-in` to enable them.",visible:false};
   }
 
   private diagnostic(event:"voice_capture_started"|"voice_capture_empty"|"voice_control_no_match"){

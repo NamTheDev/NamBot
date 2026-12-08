@@ -1,10 +1,11 @@
 import { Policy, bit } from "./policy/decisions";
 import { ApplicationIntegrationType, ChannelType, escapeMarkdown, InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction } from "discord.js";
+import type { APIEmbed, AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction } from "discord.js";
 import { MusicLibrary } from "./music-library";
 import type { Track } from "./music-library";
 import { MusicVoice } from "./music-voice";
 import { musicChoices } from "./music-autocomplete";
+import { isVoiceControlMode } from "./voice-control";
 import type { VoiceControl, VoiceControlMode } from "./voice-control";
 import { log } from "./logger";
 
@@ -17,9 +18,11 @@ export const musicCommand = new SlashCommandBuilder()
   .addSubcommand(c => c.setName("queue").setDescription("Show what is playing and what is next"))
   .addSubcommand(c => c.setName("skip").setDescription("Skip the current track"))
   .addSubcommand(c => c.setName("stop").setDescription("Stop playback, clear the queue, and leave voice"))
-  .addSubcommand(c => c.setName("voice-control").setDescription("Opt in or out of local voice controls")
-    .addStringOption(o=>o.setName("mode").setDescription("Choose Opt in, Opt out, or Status").addChoices(
-      {name:"Opt in",value:"opt-in"},{name:"Opt out",value:"opt-out"},{name:"Status",value:"status"})))
+  .addSubcommandGroup(g=>g.setName("voice-control").setDescription("Manage local voice controls")
+    .addSubcommand(c=>c.setName("opt-in").setDescription("Let NamBot hear your skip command when you host"))
+    .addSubcommand(c=>c.setName("opt-out").setDescription("Stop processing your voice"))
+    .addSubcommand(c=>c.setName("status").setDescription("Check your voice control setting privately"))
+    .addSubcommand(c=>c.setName("usage").setDescription("Read how voice control works privately")))
   .addSubcommand(c=>c.setName("transfer-host").setDescription("Transfer playback hosting to a person in the current voice channel")
     .addUserOption(o=>o.setName("user").setDescription("New playback host").setRequired(true)))
   .addSubcommand(c=>c.setName("dashboard").setDescription("Open your private music controls"));
@@ -28,7 +31,12 @@ const label = (track: Track) => escapeMarkdown(track.label).slice(0, 130);
 const choices = (tracks: readonly Track[], count = 8) => tracks.slice(0, count).map(track =>
   "- " + label(track) + " (" + "`" + track.id + "`" + ")").join("\n");
 
-export type MusicReply={content:string;visible:boolean};
+export type MusicReply={
+  content:string;
+  visible:boolean;
+  embeds?:readonly APIEmbed[];
+  files?:readonly AttachmentBuilder[];
+};
 export type MusicRequest =
   {action:"search"|"play";query:string}|
   {action:"queue"|"skip"|"stop"}|
@@ -49,14 +57,20 @@ export function isGuardedMusicAction(action:MusicAction):boolean{
   return action==="skip"||action==="stop"||action==="transfer-host";
 }
 
+export function musicAction(i:ChatInputCommandInteraction):MusicAction|null{
+  const group=i.options.getSubcommandGroup(false), sub=i.options.getSubcommand(false);
+  if(group!==null)return group==="voice-control"&&isVoiceControlMode(sub)?"voice-control":null;
+  return sub!=="voice-control"&&isMusicAction(sub)?sub:null;
+}
+
 function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined{
-  const action=i.options.getSubcommand(false);
+  const action=musicAction(i);
   if(action==="play"||action==="search")return {action,query:i.options.getString("query",true)};
   if(action==="queue"||action==="skip"||action==="stop")return {action};
   if(action==="transfer-host")return {action,target:i.options.getUser("user",true).id};
   if(action==="voice-control"){
-    const mode=i.options.getString("mode")??"status";
-    if(mode==="opt-in"||mode==="opt-out"||mode==="status")return {action,mode};
+    const mode=i.options.getSubcommand(false);
+    if(isVoiceControlMode(mode))return {action,mode};
   }
 }
 
@@ -108,7 +122,7 @@ export class MusicCommands {
     if(!this.may(i,scope,kind)||!i.inCachedGuild())return reply("Not authorized.");
     const fresh=()=>!guarded||this.guard(kind)===guarded.expected;
     if(!fresh())return reply("Playback changed before the command ran. Try again.");
-    if(kind==="voice-control")return control.configure(request.mode,i.user.id);
+    if(kind==="voice-control")return {...control.configure(request.mode,i.user.id),visible:false};
     if(kind==="transfer-host"){
       const channel=this.voice.channelId, id=request.target;
       if(!channel||!/^\d{17,20}$/.test(id)||id===i.user.id||i.guild.voiceStates.cache.get(id)?.channelId!==channel){
@@ -122,7 +136,7 @@ export class MusicCommands {
         i.guild.voiceStates.cache.get(id)?.channelId!==channel||!this.voice.transferHost(i.user.id,id)){
         return reply("The host, track, or voice channel changed. Try again.");
       }
-      return reply("Playback host transferred to <@"+id+">. The new host can opt in with /music voice-control.",true);
+      return reply("Playback host transferred to <@"+id+">. The new host can use /music voice-control opt-in.",true);
     }
     const access=Policy.music_access(bit(true),bit(!!this.library.root)).$;
     if(access==="NoLibrary")return reply("The local music library isn’t configured.");
@@ -164,7 +178,7 @@ export class MusicCommands {
     const status=await this.voice.enqueue(current,first,{host:i.user.id,receive:control.available,origin});
     if(status==="started"){
       const tip=control.available&&origin
-        ?control.enabled?"\nVoice controls are on. Say “skip” while this track plays.":"\nUse /music voice-control to opt in to voice controls."
+        ?control.enabled?"\nVoice controls are on. Say “skip” while this track plays.":"\nUse /music voice-control opt-in to turn on voice controls."
         :"";
       return reply("Starting: "+label(first)+tip,true);
     }
