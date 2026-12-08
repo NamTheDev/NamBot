@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, escapeMarkdown, LabelBuilder, MessageFlags, ModalBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown, LabelBuilder, MessageFlags, ModalBuilder,
   StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
 } from "discord.js";
 import type {
   ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction,
 } from "discord.js";
-import type { MusicReply } from "./music-command";
+import { deliverMusicReply, type MusicReply } from "./music-reply";
 
 type Component = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction | UserSelectMenuInteraction;
 export type MusicDashboardInteraction = ChatInputCommandInteraction | Component;
@@ -124,10 +124,7 @@ export class MusicDashboard {
       }
       const expected = guarded(request.action) ? panel.guards[request.action] : undefined;
       const result = await this.actions.run(i, request, expected);
-      await i.editReply({ content: result.content, allowedMentions: mentions });
-      if (result.visible && i.channel?.type === ChannelType.GuildText) {
-        await i.followUp({ content: result.content, allowedMentions: mentions });
-      }
+      await deliverMusicReply(i, this.guild, result);
     } finally { panel.busy = false; }
   }
 

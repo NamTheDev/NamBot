@@ -8,6 +8,7 @@ import { VoiceControl, resolveVoiceAck } from "./voice-control";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
 import { MusicDashboard } from "./music-dashboard";
+import { deliverMusicReply } from "./music-reply";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -299,13 +300,7 @@ client.on(Events.InteractionCreate, async i=>{
       command = "music " + i.options.getSubcommand();
       log("info", "command_started", {command});
       const result = await music.run(i, musicScope, voiceControl, musicGuard);
-      if(result.visible&&i.channel?.type===ChannelType.GuildText&&i.channel.guildId===guild){
-        // Resolve the original private defer before sending a public follow-up.
-        await i.editReply({content:"Posted in this channel.",allowedMentions:mentions});
-        await i.followUp({content:result.content,allowedMentions:mentions});
-      } else {
-        await i.editReply({content:result.content,components:[],allowedMentions:mentions});
-      }
+      await deliverMusicReply(i, guild, result);
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
