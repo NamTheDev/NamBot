@@ -4,6 +4,7 @@ import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runS
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
+import { VoiceSuggestions, voiceSuggestionsCommand } from "./voice-suggestions";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -40,6 +41,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   ...(plainAutoresponses ? [GatewayIntentBits.MessageContent] : [])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
+const voiceSuggestions = new VoiceSuggestions(client, music.voice, guild, owner);
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -103,6 +105,8 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
+    try { await target.commands.create(voiceSuggestionsCommand.toJSON()); log("info","voice_suggestions_registered"); }
+    catch { log("warn","voice_suggestions_registration_failed"); }
     try { await target.commands.create(autoresponseCommand.toJSON()); log("info", "autoresponse_registered"); }
     catch { log("warn", "autoresponse_registration_failed"); }
     await target.commands.create(guildOwnerCommand.toJSON());
@@ -167,6 +171,14 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
+  if(i.isChatInputCommand()&&i.commandName==="voice-suggestions"){
+    try{await voiceSuggestions.command(i);}catch{log("warn","voice_consent_reply_failed");}
+    return;
+  }
+  if(i.isButton()&&i.customId.startsWith("music-suggest:")){
+    try{await voiceSuggestions.button(i);}catch{log("warn","voice_suggestion_reply_failed");}
+    return;
+  }
   if (i.isChatInputCommand() && i.commandName === "autoresponse") {
     if (!guildCommandAccess(i,owner,guild)) {
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
@@ -234,7 +246,7 @@ client.on(Events.InteractionCreate, async i=>{
     if (i.commandName === "music") {
       command = "music " + i.options.getSubcommand();
       log("info", "command_started", {command});
-      const result = await music.run(i, guild, owner);
+      const result = await music.run(i, guild, voiceSuggestions.available);
       await i.editReply({content: result, components: [], allowedMentions: mentions});
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
@@ -265,8 +277,8 @@ client.on(Events.MessageCreate, message=>{
   }
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
+  if(state.guild.id===guild)voiceSuggestions.voiceStateChanged(state.id,state.channelId);
   if (!music.voice.channelId || state.guild.id !== music.voice.guildId) return;
-  music.voice.privacyChanged();
   if ((state.id === owner || state.id === client.user?.id) && state.channelId !== music.voice.channelId) music.voice.stop();
 });
 for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.stop();client.destroy();process.exit(0);});
