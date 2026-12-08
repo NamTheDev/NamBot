@@ -22,7 +22,7 @@ const ART_FILES = [
   ["front.jpg", "mjpeg"], ["front.png", "png"],
   ["Cover.jpg", "mjpeg"], ["Cover.png", "png"], ["Folder.jpg", "mjpeg"], ["Folder.png", "png"],
 ] as const;
-let drawingCover = false;
+let drawingCover: { key: string; pending: Promise<Buffer | undefined> } | undefined;
 
 function display(value: unknown, max: number): string {
   const text = cleanMusicText(value, max);
@@ -102,8 +102,17 @@ async function decodeCover(file: string, input: string, decoder?: string): Promi
 }
 
 async function albumCover(root: string, track: Track): Promise<Buffer | undefined> {
-  if (drawingCover || !Object.values(INPUT_FORMATS).includes(track.format)) return;
-  drawingCover = true;
+  if (!Object.values(INPUT_FORMATS).includes(track.format)) return;
+  // A private reply and its voice-chat notice can share one checked decode.
+  const key = JSON.stringify([root, track.path, track.format]);
+  if (drawingCover) return drawingCover.key === key ? drawingCover.pending : undefined;
+  const active = { key, pending: readAlbumCover(root, track) };
+  drawingCover = active;
+  try { return await active.pending; }
+  finally { if (drawingCover === active) drawingCover = undefined; }
+}
+
+async function readAlbumCover(root: string, track: Track): Promise<Buffer | undefined> {
   try {
     const file = await validateTrack(root, track);
     if (file !== track.path || INPUT_FORMATS[extname(file).toLowerCase()] !== track.format) return;
@@ -117,7 +126,6 @@ async function albumCover(root: string, track: Track): Promise<Buffer | undefine
       return await decodeCover(art, "image2pipe", decoder);
     }
   } catch { return; }
-  finally { drawingCover = false; }
 }
 
 export async function musicPresentation(action: Action, tracks: readonly Track[], options: PresentationOptions = {}): Promise<MusicPresentation> {
