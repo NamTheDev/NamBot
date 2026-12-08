@@ -7,14 +7,15 @@ import type {
   ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction,
 } from "discord.js";
 import type { MusicReply } from "./music-command";
+import { isVoiceControlMode } from "./voice-control";
+import type { VoiceControlMode } from "./voice-control";
 
 type Component = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction | UserSelectMenuInteraction;
 export type MusicDashboardInteraction = ChatInputCommandInteraction | Component;
-type Mode = "opt-in" | "opt-out" | "status";
 export type MusicDashboardRequest =
   | { action: "play" | "search"; query: string }
   | { action: "queue" | "skip" | "stop" }
-  | { action: "voice-control"; mode: Mode }
+  | { action: "voice-control"; mode: VoiceControlMode }
   | { action: "transfer-host"; target: string };
 type Action = MusicDashboardRequest["action"];
 type Guarded = "skip" | "stop" | "transfer-host";
@@ -53,6 +54,7 @@ const modes = [
   { label: "Opt in", value: "opt-in" },
   { label: "Opt out", value: "opt-out" },
   { label: "Status", value: "status" },
+  { label: "Usage", value: "usage" },
 ] as const;
 const guarded = (action: Action): action is Guarded => action === "skip" || action === "stop" || action === "transfer-host";
 const readId = (customId: string) => /^music-dashboard:(panel|query|result):([a-f0-9]{24})(?::([a-z-]+))?$/.exec(customId);
@@ -186,8 +188,8 @@ export class MusicDashboard {
       if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
       else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop")) await this.run(i, panel, { action });
       else if (i.isStringSelectMenu() && action === "voice-control" && i.values.length === 1 &&
-        modes.some(mode => mode.value === i.values[0])) {
-        await this.run(i, panel, { action, mode: i.values[0] as Mode });
+        isVoiceControlMode(i.values[0])) {
+        await this.run(i, panel, { action, mode: i.values[0] });
       } else if (i.isUserSelectMenu() && action === "transfer-host" && i.values.length === 1 && /^\d{17,20}$/.test(i.values[0]!)) {
         await this.run(i, panel, { action, target: i.values[0]! });
       } else await this.deny(i);

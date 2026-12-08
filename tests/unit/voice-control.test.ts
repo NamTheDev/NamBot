@@ -101,7 +101,7 @@ test("only the opted-in owner can skip and a single acknowledgement goes to that
   expect(f.app.configure("status","owner").content).toContain("off");
   await f.speak();
   expect(f.state.captures).toBe(0);
-  expect(f.app.configure("opt-in","owner").visible).toBe(true);
+  expect(f.app.configure("opt-in","owner").visible).toBe(false);
   await f.speak("guest");
   await f.speak("owner","different-voice-room");
   expect(f.state.captures).toBe(0);
@@ -148,7 +148,7 @@ test("opt-out immediately aborts a clip and invalidates a resulting command",asy
   const pending=f.speak();
   const signal=await started;
   expect(signal.aborted).toBe(false);
-  expect(f.app.configure("opt-out","owner").visible).toBe(true);
+  expect(f.app.configure("opt-out","owner").visible).toBe(false);
   expect(signal.aborted).toBe(true);
   release("skip");
   await pending;
@@ -185,12 +185,12 @@ test("acknowledgement never falls back from the exact configured guild text rout
 
 test("a transferred guest must opt in as host and loses that consent after another transfer",async()=>{
   const f=fixture();
-  expect(f.app.configure("opt-in","guest").visible).toBe(false);
+  expect(f.app.configure("opt-in","guest").content).toContain("Only the configured owner or current playback host");
   f.transfer("guest");
   await f.speak("owner");
   await f.speak("guest");
   expect(f.state.captures).toBe(0);
-  expect(f.app.configure("opt-in","guest").visible).toBe(true);
+  expect(f.app.configure("opt-in","guest").visible).toBe(false);
   expect(f.app.configure("status","guest").content).toContain("opted in");
   f.transfer("owner");
   f.transfer("guest");
@@ -201,4 +201,28 @@ test("a transferred guest must opt in as host and loses that consent after anoth
   await f.speak("guest");
   expect(f.state.captures).toBe(1);
   expect(f.state.skips).toBe(1);
+});
+
+
+test("usage, consent and status are private; usage is informative without opting in",()=>{
+  const f=fixture({enabled:false});
+  const denied=f.app.configure("usage","guest");
+  expect(denied.visible).toBe(false);
+  expect(denied.embeds).toBeUndefined();
+
+  const usage=f.app.configure("usage","owner");
+  expect(usage.visible).toBe(false);
+  expect(usage.content).toBe("");
+  expect(usage.embeds).toHaveLength(1);
+  const document=JSON.stringify(usage.embeds?.[0]);
+  for(const phrase of ["opt-in","opt-out","status","transfer-host","playback host","one word","original text channel"]){
+    expect(document).toContain(phrase);
+  }
+  expect(f.state.enabled).toBe(false);
+  expect(f.state.captures).toBe(0);
+  expect(f.app.configure("status","owner").visible).toBe(false);
+  expect(f.app.configure("opt-in","owner").visible).toBe(false);
+  expect(f.state.enabled).toBe(true);
+  expect(f.app.configure("opt-out","owner").visible).toBe(false);
+  expect(f.state.enabled).toBe(false);
 });
