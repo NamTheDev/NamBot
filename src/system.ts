@@ -4,7 +4,7 @@ export async function run(...args: string[]) {
   const p = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const timer = setTimeout(() => p.kill(), 45000);
   try {
-    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    const [out, , code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     if (code !== 0) throw new Error(`Command failed: ${args[0]} (${code})`);
     return out.trim();
   } finally { clearTimeout(timer); }

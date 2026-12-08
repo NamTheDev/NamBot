@@ -42,51 +42,6 @@ test("consent is reversible and every DM prompt is a question",()=>{
   expect(prompts.every(x=>x.endsWith("?"))).toBe(true);
 });
 
-test("forwarded buttons cannot skip; an opted-in listener needs separate owner approval", async()=>{
-  const sent: {body:string;mentions:object}[]=[];
-  const fakeClient={
-    users:{fetch:async(id:string)=>({
-      createDM:async()=>({
-        type:ChannelType.DM,recipient:{id},id:id+"-dm",
-        send:async(p:{content:string;allowedMentions:object})=>{
-          sent.push({body:p.content,mentions:p.allowedMentions});return {id:"owner-card",edit:async()=>{}};
-        }
-      })
-    })}
-  } as unknown as Client;
-  const fakeVoice={} as MusicVoice;
-  const app=new VoiceSuggestions(fakeClient,fakeVoice,"guild","owner");
-  let skips=0, available=true;
-  const state=app as unknown as {pending?:{token:string;user:string;speaker:string;channel:string;message:string;expires:number;target:{valid:()=>boolean;skip:()=>boolean}}};
-  const install=()=>{state.pending={
-    token:"music-suggest:speaker",user:"member",speaker:"member",channel:"member-dm",message:"card",
-    expires:Date.now()+30_000,target:{valid:()=>available,skip:()=>{skips++;return true;}}
-  };};
-  const button=(user:string,channel:string,token:string,message:string,guildId:string|null=null)=>({
-    user:{id:user},channelId:channel,customId:token,message:{id:message},guildId,
-    reply:async()=>{},update:async()=>{},editReply:async()=>{},deferUpdate:async()=>{}
-  } as unknown as ButtonInteraction);
-  install();
-  await app.button(button("someone-else","member-dm","music-suggest:speaker","card"));
-  await app.button(button("member","guild-chat","music-suggest:speaker","card","guild"));
-  expect(skips).toBe(0);
-  expect(sent.length).toBe(0);
-  await app.button(button("member","member-dm","music-suggest:speaker","card"));
-  expect(skips).toBe(0);
-  expect(sent.length).toBe(1);
-  expect(sent[0]?.body.startsWith("An opted-in listener")).toBe(true);
-  expect(sent[0]?.mentions).toEqual({parse:[]});
-  const ownerToken=state.pending!.token;
-  await app.button(button("owner","owner-dm",ownerToken,"owner-card"));
-  await app.button(button("owner","owner-dm",ownerToken,"owner-card"));
-  expect(skips).toBe(1);
-  install();available=false;
-  await app.button(button("member","member-dm","music-suggest:speaker","card"));
-  expect(sent.length).toBe(1);
-  expect(skips).toBe(1);
-});
-
-
 test("automatic owner voice needs local consent and respects the durable stop marker",()=>{
   const dir=mkdtempSync(join(tmpdir(),"nambot-voice-preference-"));
   try{
@@ -102,7 +57,7 @@ test("automatic owner voice needs local consent and respects the durable stop ma
 });
 
 function voiceCardFixture(preference?:OwnerVoicePreference){
-  const sent:{user:string;id:string;buttons:string[]}[]=[];
+  const sent:{user:string;id:string;buttons:string[];body:string;mentions:object}[]=[];
   const channels=new Map([["owner","vc"],["guest","vc"],["other","vc"]]);
   const fakeClient={
     guilds:{cache:new Map([["guild",{voiceStates:{cache:{get:(id:string)=>{
@@ -112,9 +67,10 @@ function voiceCardFixture(preference?:OwnerVoicePreference){
     users:{fetch:async(user:string)=>({
       createDM:async()=>({
         type:ChannelType.DM,recipient:{id:user},id:user+"-dm",
-        send:async(p:{components:{components:{data:{custom_id:string}}[]}[]})=>{
+        send:async(p:{components:{components:{data:{custom_id:string}}[]}[];content:string;allowedMentions:object})=>{
           const id="card-"+sent.length;
-          sent.push({user,id,buttons:p.components[0]!.components.map(b=>b.data.custom_id)});
+          sent.push({user,id,buttons:p.components[0]!.components.map(b=>b.data.custom_id),
+            body:p.content,mentions:p.allowedMentions});
           return {id,edit:async()=>{}};
         }
       })
@@ -128,9 +84,10 @@ function voiceCardFixture(preference?:OwnerVoicePreference){
     authorization:(speaker:string,channel:string)=>()=>boolean;
     prompt:(user:string,speaker:string,target:{valid:()=>boolean;skip:()=>boolean},body:string,valid:()=>boolean)=>Promise<boolean>;
   };
-  const suggest=async(user:string)=>{
-    const valid=internal.authorization(user,"vc");
-    return await internal.prompt(user,user,{valid,skip:()=>{if(!valid())return false;skips++;return true;}},"Skip?",valid);
+  const suggest=(user:string,stillPlaying=()=>true)=>{
+    const authorized=internal.authorization(user,"vc");
+    const valid=()=>stillPlaying()&&authorized();
+    return internal.prompt(user,user,{valid,skip:()=>{if(!valid())return false;skips++;return true;}},"Skip?",authorized);
   };
   const click=(user:string,card:{user:string;id:string;buttons:string[]},index:number,opts?:{channel?:string;message?:string;guild?:string})=>app.button({
     user:{id:user},channelId:opts?.channel??card.user+"-dm",customId:card.buttons[index],
@@ -139,6 +96,41 @@ function voiceCardFixture(preference?:OwnerVoicePreference){
   } as unknown as ButtonInteraction);
   return {app,internal,channels,sent,suggest,click,skips:()=>skips,cancellations:()=>cancellations};
 }
+
+test("only the exact owner can approve a guest’s request for the same track once",async()=>{
+  const f=voiceCardFixture();
+  let stillPlaying=true;
+  f.internal.consent.enable("guest","vc");
+  await f.suggest("guest",()=>stillPlaying);
+  const card=f.sent[0]!;
+  await f.click("other",card,0);
+  await f.click("guest",card,0,{guild:"guild"});
+  await f.click("guest",card,0,{channel:"wrong"});
+  await f.click("guest",card,0,{message:"wrong"});
+  expect(f.sent).toHaveLength(1);
+  await f.click("guest",card,0);
+  expect(f.skips()).toBe(0);
+  const forwarded=f.sent[1]!;
+  expect(forwarded.body.startsWith("An opted-in listener")).toBe(true);
+  expect(forwarded.mentions).toEqual({parse:[]});
+  await f.click("guest",forwarded,0);
+  expect(f.skips()).toBe(0);
+  await f.click("owner",forwarded,0);
+  await f.click("owner",forwarded,0);
+  expect(f.skips()).toBe(1);
+  await f.suggest("guest",()=>stillPlaying);
+  await f.click("guest",f.sent[2]!,0);
+  stillPlaying=false;
+  await f.click("owner",f.sent[3]!,0);
+  expect(f.skips()).toBe(1);
+
+  stillPlaying=true;
+  await f.suggest("guest",()=>stillPlaying);
+  stillPlaying=false;
+  await f.click("guest",f.sent[4]!,0);
+  expect(f.sent).toHaveLength(5);
+  expect(f.skips()).toBe(1);
+});
 
 test("only the configured owner gets automatic capture, and their button turns it off",async()=>{
   let automatic=true;
