@@ -20,11 +20,11 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 - `/status minecraft`: Minecraft container state, health and resources.
 - `/status bot`: NamBot uptime, gateway latency and process resources.
 - `/help`: display the command guide.
-- `/tictactoe [opponent]`: play a 3×3 button game, either against NamBot or another player.
+- `/autoresponse`: manage saved exact-match replies in the current channel.
 
-The tic-tac-toe board is visible in the game channel. Other command replies are private. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
+Command replies are private. Automatic replies go only to the channel of their saved rule. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
 
-Only the exact configured owner can start commands; Administrator does not bypass that check. An invited opponent may click their game’s buttons. In the configured guild, use `/owner` from the Guild Install. In a bot DM or a private channel that supports personal apps, use `/owner` from your own User Install. The bot rechecks the user ID and the authorizing installation on every click. The guild menu defaults disabled for regular members. Discord may still show its name to Administrators; if the configured owner is not an Administrator, an authorized server manager can grant access under **Server Settings → Integrations → NamBot**.
+Only the exact configured owner can start commands; Administrator does not bypass that check. In the configured guild, use `/owner` from the Guild Install. In a bot DM or a private channel that supports personal apps, use `/owner` from your own User Install. The bot rechecks the user ID and the authorizing installation on every click. The guild menu defaults disabled for regular members. Discord may still show its name to Administrators; if the configured owner is not an Administrator, an authorized server manager can grant access under **Server Settings → Integrations → NamBot**.
 
 The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when configured), **List public links** (read-only), and **Update & reboot** (when configured). Every result is private and has no Reveal. Keep’s workspace creation command stays separate as `/keep-code` in the configured guild. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is root-equivalent.
 
@@ -32,17 +32,24 @@ The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when con
 
 NamBot advertises Online and displays a random one-line way to say “Life is good” from 20 languages in [`src/presence.ts`](src/presence.ts) every 15 seconds. It sends the raw code without surrounding quotes and skips immediate repeats. The snippets are display-only: they are never executed, downloaded, or generated at runtime.
 
-## Tic-tac-toe and Bend 2
+## Automatic replies
 
-In the configured Discord server, the owner can run `/tictactoe` to play NamBot or select an `opponent` from the server. Only those players can move, and the game expires after 15 minutes of inactivity or a bot restart.
+Only the configured owner can manage rules, only in the configured server. Each rule is local to the channel where it was created:
 
-The occupied-square rule lives in [Rule.bend](src/bend/tictactoe/Rule.bend). Its [laws](src/bend/tictactoe/LAWS.bend) prove that an occupied X or O cannot be overwritten by any proposed mark. The bot calls the generated `Rule.mjs`; it does not need the Bend compiler at runtime. Turn-taking, Discord authorization, wins and draws stay in TypeScript and are tested separately.
+- `/autoresponse create trigger:<phrase> reply:<text>` saves an enabled rule. Triggers match the whole message, ignoring case and repeated spaces.
+- `/autoresponse remove trigger:<phrase>` removes the rule.
+- `/autoresponse list` shows the channel’s saved trigger names and on/off states.
+- `/autoresponse toggle trigger:<phrase> enabled:<true|false>` changes a rule without deleting it.
 
-Run the following with [Bend 2.0.39](https://github.com/bendlang/bend/releases/tag/v2.0.39) installed. The check verifies both laws, compares the generated module, and rejects a deliberately broken rule. Add `--verdict` after `--` for a second check with the Lean kernel when available.
+By default, the phrase must follow a direct NamBot mention. For plain phrases too, enable **Message Content Intent** in the bot’s Discord Developer Portal and set `AUTORESPONSE_ALLOW_PLAIN=true` locally before restarting. Discord may provide content from other visible guild channels when that intent is enabled; NamBot skips channels without active rules before reading the content. Bot, webhook and system messages are ignored. There are no preconfigured rules. A person can receive at most one automatic reply per channel per 30 seconds in a running process, and the reply does not ping anyone. Rule state is stored locally in `state/autoresponses.json`; incoming messages are not written there.
+
+TypeScript handles Discord, normalized rule lookup, cooldown clocks and atomic storage. The [Bend policy](src/bend/autoresponse/Policy.bend) returns Reply or Ignore; the [laws](src/bend/autoresponse/LAWS.bend) cover bot, cooldown, disabled and missing rules, and the plain-message opt-in. The runtime imports the generated JavaScript module; only development and CI need Bend 2.0.39.
 
 ```bash
 bun run check:bend
 ```
+
+The check validates all seven laws, reproduces the compiled module, and rejects a deliberately broken bot-message guard. Add `--verdict` to the check if the separate Lean kernel is installed.
 
 ## Development conventions
 
