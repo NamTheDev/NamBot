@@ -1,11 +1,11 @@
 import { expect,test } from "bun:test";
-import { MessageFlags } from "discord.js";
+import { AttachmentBuilder, MessageFlags } from "discord.js";
 import type { ButtonInteraction, ChatInputCommandInteraction, StringSelectMenuInteraction } from "discord.js";
 import { MusicAlbumSearch } from "../../src/music-album-search";
 import type { Track } from "../../src/music-library";
 
 type FixtureTrack=Track&{albumArtist?:string};
-type Payload={content?:string;flags?:number;embeds?:{title?:string;description?:string;footer?:{text:string}}[];
+type Payload={content?:string;flags?:number;files?:readonly AttachmentBuilder[];embeds?:{title?:string;description?:string;footer?:{text:string};image?:{url:string}}[];
   components?:{toJSON():{components:{custom_id:string;options?:{label:string;value:string;description?:string}[]}[]}}[]};
 type Event={kind:string;payload:Payload};
 
@@ -43,9 +43,12 @@ function setup(initial:FixtureTrack[]){
   let tracks=initial, authorized=true, token:symbol|undefined=Symbol("active-session");
   const details:string[]=[];
   const adds:{id:string;expected:symbol|undefined}[]=[];
+  const artwork=new AttachmentBuilder(Buffer.from("fixture"),{name:"music-cover.jpg"});
+  const covers:string[]=[];
   const search=new MusicAlbumSearch("guild",{
     may:i=>authorized&&i.user.id==="owner",load:async()=>tracks,cached:()=>tracks,
     detail:async(_i,id)=>{details.push(id);return {content:"Private title",visible:false,embeds:[{title:"Track details",description:"Year: 2001",color:0x123456}]};},
+    cover:async(_i,id)=>{covers.push(id);return {image:{url:"attachment://music-cover.jpg"},files:[artwork]};},
     queueGuard:()=>token,
     add:(_i,id,expected)=>{
       if(!token)return {reply:{content:"Start music before adding to the queue.",visible:false},added:false};
@@ -55,7 +58,7 @@ function setup(initial:FixtureTrack[]){
   });
   const open=async(options:Parameters<typeof mock>[0]={})=>{const m=mock(options);await search.show(asSlash(m));return m;};
   const act=async(options:Parameters<typeof mock>[0])=>{const m=mock(options);expect(await search.handle(asComponent(m))).toBe(true);return m;};
-  return {open,act,details,adds,clearSession:()=>{token=undefined;},newSession:()=>{token=Symbol();},
+  return {open,act,details,adds,covers,artwork,clearSession:()=>{token=undefined;},newSession:()=>{token=Symbol();},
     remove:(id:string)=>{tracks=tracks.filter(track=>track.id!==id);},deny:()=>{authorized=false;}};
 }
 
@@ -68,10 +71,13 @@ test("private album-first search groups compilation artists, distinguishes ident
   const first=last(m);
   expect(part(first,"album").options).toHaveLength(25);
   expect(first.embeds?.[0]?.footer?.text).toContain("30 albums");
+  expect(first.embeds?.[0]?.description?.split("\n")).toHaveLength(25);
+  expect(first.embeds?.[0]?.description?.split("\n")[0]).toBe("1. Album 00 · One Artist");
   const more=await f.act({kind:"button",customId:part(first,"next").custom_id});
   const page=last(more);
   const options=part(page,"album").options!;
   expect(options).toHaveLength(5);
+  expect(page.embeds?.[0]?.description).toBe("26. Album 25 · One Artist\n27. Album 26 · One Artist\n28. Compilation · Various Artists\n29. Echoes · Alpha\n30. Echoes · Beta");
   expect(options.filter(option=>option.label==="Echoes").map(option=>option.description)).toEqual(["Alpha · 1 track","Beta · 1 track"]);
   expect(options.find(option=>option.label==="Compilation")?.description).toBe("Various Artists · 12 tracks");
 
@@ -79,12 +85,15 @@ test("private album-first search groups compilation artists, distinguishes ident
     values:[options.find(option=>option.label==="Compilation")!.value]});
   const listed=last(selected);
   expect(part(listed,"track").options).toHaveLength(8);
-  expect(listed.embeds?.[0]?.description).toContain("1. Artist 1 - Compilation - Track 1");
+  expect(listed.embeds?.[0]?.description).toBe(Array.from({length:8},(_,i)=>(i+1)+". Track "+(i+1)).join("\n"));
   expect(listed.embeds?.[0]?.description).not.toContain("2001");
   expect(listed.embeds?.[0]?.description).not.toContain("3:11");
   expect(listed.embeds?.[0]?.description).not.toContain(compilation[0]!.id);
+  expect(listed.embeds?.[0]?.image?.url).toBe("attachment://music-cover.jpg");
+  expect(listed.files).toEqual([f.artwork]);
+  expect(f.covers).toEqual([compilation[0]!.id]);
   const later=await f.act({kind:"button",customId:part(listed,"next").custom_id});
-  expect(last(later).embeds?.[0]?.description).toContain("9. Artist 9 - Compilation - Track 9");
+  expect(last(later).embeds?.[0]?.description).toBe("9. Track 9\n10. Track 10\n11. Track 11\n12. Track 12");
   expect(part(last(later),"track").options).toHaveLength(4);
   expect(f.details).toEqual([]);
   expect(f.adds).toEqual([]);

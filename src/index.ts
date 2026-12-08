@@ -62,6 +62,11 @@ const musicAlbumSearch=new MusicAlbumSearch(guild,{
   load:i=>music.loadAlbums(i,musicScope),
   cached:i=>music.cachedAlbums(i,musicScope),
   detail:(i,id)=>music.albumTrackDetail(i,musicScope,id),
+  cover:async(i,id)=>{
+    const card=await music.albumTrackDetail(i,musicScope,id);
+    const image=card?.embeds?.[0]?.image;
+    return image&&card?.files?.length?{image,files:card.files}:undefined;
+  },
   queueGuard:i=>music.albumQueueGuard(i,musicScope),
   add:(i,id,expected)=>music.addAlbumTrack(i,musicScope,id,expected),
 });
