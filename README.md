@@ -88,6 +88,14 @@ Music commands are private to the configured owner in the configured Discord ser
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
+### One-shot voice skip
+
+In the configured guild, start playback while only the configured owner and NamBot are in a regular voice channel. Use `/music listen`, wait for the listening prompt, then say **skip this song**. NamBot subscribes only to the owner for one short clip. A different participant joining, a voice disconnect, a track change, or a timeout cancels the attempt. Ordinary playback in shared channels stays self-deafened.
+
+The optional local runtime is read from `~/.local/opt/nambot-voice`. Whisper transcribes locally; the exact phrase uses the Bend-backed decision without calling a model. A proposed skip from llama.cpp never acts by itself: the owner must confirm it privately before that same track changes. The fallback starts an authenticated loopback-only process as needed and stops it afterward; a cold request can take about 25 seconds. A missing or failing runtime leaves the manual `/music skip` command available.
+
+Only short audio is buffered in memory. Whisper uses a private RAM-only temporary directory, removed when inference completes; neither recordings nor transcripts are written to the bot logs. No external inference service is required.
+
 ### Optional Keep code command
 
 Set `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the exact configured owner can use it. Former friend access is retired; pairing codes can still be shared to join an existing workspace. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent as a standalone, token-only code block in an ephemeral reply without Reveal. Instructions and the Keep link stay outside the block. No code-issuing endpoint exists on the public Keep API. Keep the signing-key file readable only by the bot’s service account, and never post issued codes in a public channel. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.

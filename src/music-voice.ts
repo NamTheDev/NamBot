@@ -2,7 +2,7 @@ import { Policy, bit } from "./policy/decisions";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
-  AudioPlayerStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel,
+  AudioPlayerStatus, EndBehaviorType, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel,
   NoSubscriberBehavior, StreamType, VoiceConnectionStatus,
 } from "@discordjs/voice";
 import type { AudioPlayer, VoiceConnection } from "@discordjs/voice";
@@ -10,6 +10,7 @@ import type { VoiceChannel } from "discord.js";
 import { validateTrack } from "./music-library";
 import type { Track } from "./music-library";
 import { log } from "./logger";
+import { captureOpus } from "./voice-audio";
 
 const MAX_QUEUE = 25;
 const IDLE_MS = 30_000;
@@ -33,13 +34,29 @@ type Session = {
   idle?: ReturnType<typeof setTimeout>;
 };
 
+export function privateVoice(channel: VoiceChannel, owner: string, bot: string, requireBot=false): boolean {
+  const states=channel.guild.voiceStates.cache;
+  return states.get(owner)?.channelId===channel.id &&
+    (!requireBot||states.get(bot)?.channelId===channel.id) &&
+    !states.some(s=>s.channelId===channel.id&&s.id!==owner&&s.id!==bot);
+}
+
+export interface VoiceAttempt {
+  readonly generation: number;
+  readonly signal: AbortSignal;
+  valid(): boolean;
+  capture(): Promise<Buffer[]|undefined>;
+  skip(): boolean;
+  close(): void;
+}
 export class MusicVoice {
   private session?: Session;
+  private attempt?: VoiceAttempt;
   constructor(private readonly root: string | undefined) {}
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
 
-  async enqueue(channel: VoiceChannel, track: Track): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
+  async enqueue(channel: VoiceChannel, track: Track, receive=false): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
     if (!this.root) return "unavailable";
     let s = this.session;
     const action=Policy.voice_enqueue(bit(!!s && s.channel!==channel.id),
@@ -55,7 +72,7 @@ export class MusicVoice {
 
     const connection = joinVoiceChannel({
       channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator,
-      selfDeaf: true, selfMute: false, daveEncryption: true,
+      selfDeaf: !receive, selfMute: false, daveEncryption: true,
     });
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
     s = { channel: channel.id, guild: channel.guild.id, connection, player, queue: [track], ready: false, generation: 0 };
@@ -90,6 +107,36 @@ export class MusicVoice {
     }
   }
 
+  prepareSkip(channel: VoiceChannel, owner: string, bot: string): VoiceAttempt|"busy"|"unavailable"|"deaf" {
+    const s=this.session;
+    if(this.attempt)return "busy";
+    if(!s?.track||s.channel!==channel.id||!s.ready||
+      s.player.state.status!==AudioPlayerStatus.Playing||!privateVoice(channel,owner,bot,true))return "unavailable";
+    if(s.connection.joinConfig.selfDeaf)return "deaf";
+    const generation=s.generation, controller=new AbortController();
+    let started=false;
+    const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&this.session===s&&
+      s.generation===generation&&!!s.track&&s.ready&&s.connection.state.status===VoiceConnectionStatus.Ready&&
+      s.player.state.status===AudioPlayerStatus.Playing&&privateVoice(channel,owner,bot,true);
+    const attempt:VoiceAttempt={
+      generation,signal:controller.signal,valid,
+      capture:async()=>{
+        if(started||!valid())return;
+        started=true;
+        const stream=s.connection.receiver.subscribe(owner,{end:{behavior:EndBehaviorType.AfterSilence,duration:450}});
+        return await captureOpus(stream,valid,controller.signal);
+      },
+      skip:()=>valid()&&this.skip(),
+      close:()=>{if(this.attempt===attempt)this.attempt=undefined;controller.abort();}
+    };
+    this.attempt=attempt;
+    return attempt;
+  }
+
+  privacyChanged() {
+    if(this.attempt&&!this.attempt.valid())this.attempt.close();
+  }
+
   snapshot() {
     const s = this.session;
     return { current: s?.track, queue: s?.queue.slice() ?? [] };
@@ -115,6 +162,7 @@ export class MusicVoice {
   }
 
   private clearTrack(s: Session) {
+    this.attempt?.close();
     s.generation++;
     const child = s.child;
     s.child = undefined;
