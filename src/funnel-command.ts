@@ -1,14 +1,5 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { SlashCommandBuilder } from "discord.js";
-
-export const funnelCommand = new SlashCommandBuilder()
-  .setName("funnel").setDescription("Inspect or toggle approved public Tailscale routes")
-  .addSubcommand(s => s.setName("list").setDescription("List public Tailscale Funnel endpoints"))
-  .addSubcommand(s => s.setName("toggle").setDescription("Switch Keep between public and tailnet-only access")
-    .addStringOption(o => o.setName("service").setDescription("The route to switch")
-      .addChoices({name:"Keep API", value:"keep"})));
-
 const PORT = "10000";
 const PROXY = "http://127.0.0.1:5820";
 const ts = "/usr/bin/tailscale";
@@ -58,11 +49,11 @@ export function createFunnelControl(read:Run=readStatus, change:Run=changeStatus
       await change([before.isPublic ? "serve" : "funnel", "--bg", "--https="+PORT, PROXY]);
       const after=state(JSON.parse(await read(["funnel","status","--json"])));
       if (!after.exact || after.key!==before.key || after.isPublic===before.isPublic)
-        return "Couldn’t verify the change. Run /funnel list before retrying.";
+        return "Couldn’t verify the change. Use List public links in /owner before retrying.";
       return after.isPublic ? "Keep API is public: https://"+after.key
         : "Keep API is tailnet-only. Public Keep sync won’t work without Tailscale.";
     } catch {
-      return action==="list" ? "Couldn’t read Funnel status." : "Couldn’t verify the change. Run /funnel list before retrying.";
+      return action==="list" ? "Couldn’t read Funnel status." : "Couldn’t verify the change. Use List public links in /owner before retrying.";
     } finally { if (action==="toggle") busy=false; }
   };
 }

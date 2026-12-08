@@ -1,4 +1,4 @@
-import { bootCompletionNotice, formatSystemOperation, updateCommand } from "./update-server";
+import { bootCompletionNotice, formatSystemOperation } from "./update-server";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,13 +158,6 @@ test("posts a genuine failure even when the original slash reply expired", async
 });
 
 
-
-test("Discord exposes the owner-only updater without options", () => {
-  const command = updateCommand.toJSON();
-  expect(command.name).toBe("update-system");
-  expect(command.options ?? []).toHaveLength(0);
-  expect(command.description).toContain("reboot the homeserver");
-});
 
 
 test("formats lifecycle posts with the requested label and readable code lines", () => {
