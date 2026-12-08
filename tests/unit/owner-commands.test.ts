@@ -1,6 +1,6 @@
 import {expect,test} from "bun:test";
 import {ApplicationIntegrationType as Install,InteractionContextType as Context,MessageFlags,type InteractionReplyOptions} from "discord.js";
-import {guildOwnerCommand,isFormerOwnerCommand,privateOperation,privateOwnerCommand,replyOwnerControl,replyOwnerMenu,staleGlobalCommands,type Operations} from "./owner-commands";
+import {guildOwnerCommand,isFormerOwnerCommand,privateOperation,privateOwnerCommand,replyOwnerControl,replyOwnerMenu,staleGlobalCommands,type Operations} from "../../src/owner-commands";
 
 const owner="dedicated-owner",guild="allowed-guild";
 const g={user:{id:owner},guildId:guild,context:Context.Guild,commandGuildId:guild,authorizingIntegrationOwners:{[Install.GuildInstall]:guild}};

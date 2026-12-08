@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {authorized} from "./auth";
+import {authorized} from "../../src/auth";
 test("production authorization",()=>{
   for(const [user,guild,personal,allowed] of [
     ["owner","guild",undefined,true],["owner",null,"owner",true],["owner","other","owner",true],

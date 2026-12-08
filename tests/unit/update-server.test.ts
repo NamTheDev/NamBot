@@ -1,9 +1,9 @@
-import { bootCompletionNotice, formatSystemOperation } from "./update-server";
+import { bootCompletionNotice, formatSystemOperation } from "../../src/update-server";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { createServerUpdater, createStartupNotice, rebootNotice } from "./update-server";
+import { createServerUpdater, createStartupNotice, rebootNotice } from "../../src/update-server";
 
 test("maintenance requires explicit confirmation", async () => {
   const messages: string[] = [];

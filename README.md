@@ -50,11 +50,11 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 
 ## Checks
 
-`bun run check` and `bun test`. Live status tests do not change containers. Minecraft toggle and Discord registration require separate integration testing.
+`src/` contains application code and its runtime assets. Tests live separately.
 
-### Automated verification
-
-Run `bun run check` and `bun run test` for TypeScript and isolated unit tests. GitHub Actions runs both on pushes and pull requests without Discord credentials or live Docker access. Run `bun run test:integration` on the Homeserver for read-only host and Docker checks. Integration tests never toggle Minecraft.
+- `bun run check` type-checks both application code and tests.
+- `bun run test` runs `tests/unit/` without Discord credentials or live Docker access. GitHub Actions runs this on pushes and pull requests.
+- `bun run test:integration` runs the read-only host and Docker checks in `tests/integration/` on the homeserver. This suite does not toggle Minecraft or register Discord commands.
 
 ### Security
 
@@ -83,7 +83,7 @@ Set `FIREFOX_TOGGLE_PATH` in the untracked `.env` to an absolute path to the loc
 
 ### Homeserver operations
 
-`/funnel list` shows public Funnel URLs. `/funnel toggle` switches only the configured Keep API route between public access and private Tailscale Serve. If its port or proxy mapping is unexpected, it refuses to change it. Vaultwarden, Joplin, and Firefox are not toggle targets.
+Use **List public links** in `/owner` to see public Funnel URLs. The list is read-only; NamBot does not provide a Funnel toggle.
 
 **Update & reboot** updates running Jellyfin and File Browser images managed by the homeserver’s main Compose project, then upgrades Arch Linux with `pacman -Syu`. It does not upgrade pinned or locally built app images, start stopped services, remove volumes, or prune images. A failed update does not schedule a reboot. NamBot replies privately once to acknowledge the request. The configured server-log channel receives the update, reboot, startup, completion or failure notices, labeled **[SYSTEM OPERATION]**. Each notice includes its own native Discord timestamp (`<t:UNIX_SECONDS:f>`), displayed in the reader’s local date and time. Raw Docker and package output stays in the homeserver journal. Pressing the button starts maintenance without additional options.
 
