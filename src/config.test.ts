@@ -8,9 +8,9 @@ test("reject missing or numeric IDs",()=>{
   expect(()=>parseConfig(null)).toThrow();
 });
 
-test("requires an exact distinct friend ID and absolute path to opt into Keep",()=>{
-  const base={OWNER_ID:"111111111111111111",GUILD_ID:"222222222222222222"};
-  expect(parseConfig({...base,KEEP_CODE_FRIEND_ID:"333333333333333333",KEEP_CODE_SIGNING_KEY_FILE:"/private/code"})).toMatchObject({KEEP_CODE_FRIEND_ID:"333333333333333333"});
-  expect(()=>parseConfig({...base,KEEP_CODE_FRIEND_ID:"333333333333333333"})).toThrow();
-  expect(()=>parseConfig({...base,KEEP_CODE_FRIEND_ID:base.OWNER_ID,KEEP_CODE_SIGNING_KEY_FILE:"/private/code"})).toThrow();
+test("accepts only an absolute signing-key path; ignores retired friend access",()=>{
+  expect(parseConfig({...valid,KEEP_CODE_FRIEND_ID:"333333333333333333",KEEP_CODE_SIGNING_KEY_FILE:"/private/code"}))
+    .toEqual({...valid,KEEP_CODE_SIGNING_KEY_FILE:"/private/code"});
+  expect(parseConfig({...valid,KEEP_CODE_FRIEND_ID:"333333333333333333"})).toEqual(valid);
+  expect(()=>parseConfig({...valid,KEEP_CODE_SIGNING_KEY_FILE:"private/code"})).toThrow();
 });

@@ -12,19 +12,21 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register global commands (with a guild-only fallback) and connect.
+Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register ordinary commands globally, protected commands in the configured guild, and the generic User Install menu when available.
 
 ## Commands
 
-- `/status server`: CPU, memory, swap, root filesystem, uptime, temperature, and Docker containers.
+- `/host-status`: CPU, memory, swap, root filesystem, uptime, temperature, and Docker containers.
 - `/status minecraft`: Minecraft container state, health and resources.
 - `/status bot`: NamBot uptime, gateway latency and process resources.
 - `/mc`: start or gracefully stop the existing minecraft-server container.
 - `/help`: display the command guide.
 
-All commands reply privately. Only status commands offer Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
+All command replies are private. Only `/status minecraft` and `/status bot` offer Reveal; `/host-status` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
 
-Only the configured owner can execute commands. Commands may also work with owner-authorized User Install outside the configured guild. The process requires Docker access; Docker group membership is effectively root-equivalent. Never expose arbitrary shell commands through Discord.
+Only the exact configured owner can execute commands; Administrator does not bypass this in NamBot. Ordinary status and help commands also work via the owner's User Install. In a direct or private message, the generic `/owner` User Install menu privately shows host status and the Minecraft toggle; it checks both the invoker and the owner of the installation on every click.
+
+The configured guild holds protected slash commands `/host-status`, `/mc`, `/firefox`, `/funnel`, `/update-system`, and `/keep-code`. They default disabled for regular members (`default_member_permissions: "0"`); Discord may still show them to Administrators or members with explicit command permissions, but NamBot denies any invoker except its configured owner. Per-person slash-command registration is not supported. If the configured owner is not an Administrator, an authorized server manager must explicitly enable these commands for them under **Server Settings → Integrations → NamBot**. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is effectively root-equivalent. Never expose arbitrary shell commands through Discord.
 
 ## Presence
 
@@ -61,7 +63,7 @@ The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 s
 
 ### Optional Keep code command
 
-Set both `KEEP_CODE_FRIEND_ID` and `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the owner and that exact Discord member can use it. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent in an ephemeral reply without Reveal. No code-issuing endpoint exists on the public Keep API. Keep the signing-key file readable only by the bot’s service account, and never post issued codes in a public channel. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
+Set `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the exact configured owner can use it. Former friend access is retired; pairing codes can still be shared to join an existing workspace. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent in an ephemeral reply without Reveal. No code-issuing endpoint exists on the public Keep API. Keep the signing-key file readable only by the bot’s service account, and never post issued codes in a public channel. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
 
 ### Optional remote Firefox command
 
@@ -75,7 +77,7 @@ Set `FIREFOX_TOGGLE_PATH` in the untracked `.env` to an absolute path to the loc
 
 Both commands require the configured owner and guild. Command replies are private. Set `SERVER_UPDATE_CHANNEL_ID` locally to the designated guild text channel for maintenance notices. The bot needs View Channel and Send Messages there. Install `scripts/nambot-update-server` at `/usr/local/libexec/nambot-update-server`, owned by root and not writable by the bot user. This deployment relies on the homeserver’s existing user systemd and sudo configuration, and does not grant new privileges. Do not point it at a different machine without reviewing the Compose targets and permissions.
 
-On invocation NamBot announces the update and records phase failures without exposing raw logs. It posts the pre-reboot notice before scheduling a reboot in one minute. After a changed boot ID and a Discord reconnect, it posts a startup notice and a completion notice. Use `/status server` for uptime and container details. Restarting only NamBot does not trigger a reboot notice. See the user worker journal and pacman log for local diagnostics. See [Tailscale’s Serve/Funnel behavior](https://tailscale.com/docs/features/tailscale-funnel#requirements-and-limitations) and [Arch system maintenance](https://wiki.archlinux.org/title/System_maintenance).
+On invocation NamBot announces the update and records phase failures without exposing raw logs. It posts the pre-reboot notice before scheduling a reboot in one minute. After a changed boot ID and a Discord reconnect, it posts a startup notice and a completion notice. Use `/host-status` for uptime and container details. Restarting only NamBot does not trigger a reboot notice. See the user worker journal and pacman log for local diagnostics. See [Tailscale’s Serve/Funnel behavior](https://tailscale.com/docs/features/tailscale-funnel#requirements-and-limitations) and [Arch system maintenance](https://wiki.archlinux.org/title/System_maintenance).
 
 #### Report maintenance performed on the homeserver
 

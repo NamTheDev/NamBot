@@ -1,3 +1,4 @@
+import { guildOwner, hostStatusCommand, isOwnerControl, isSensitiveGuildCommand, minecraftToggleCommand, privateOwnerCommand, privateReply, replyOwnerControl, replyOwnerMenu, replyOwnerOperation, restrictedGuildPayload, staleGlobalCommands } from "./owner-commands";
 import { createFunnelControl, funnelCommand } from "./funnel-command";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
 import { loadConfig } from "./config";
@@ -12,11 +13,11 @@ import { log } from "./logger";
 import { ActivityType, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
-type CommandKind = "mc" | "help" | "server" | "minecraft" | "bot";
+type CommandKind = "help" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
-const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_FRIEND_ID: keepFriend, KEEP_CODE_SIGNING_KEY_FILE: keepSigningKeyFile } = await loadConfig();
-const keepAccess: KeepCodeAccess | null = keepFriend && keepSigningKeyFile
-  ? {guildId: guild, ownerId: owner, friendId: keepFriend, file: keepSigningKeyFile}
+const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSigningKeyFile } = await loadConfig();
+const keepAccess: KeepCodeAccess | null = keepSigningKeyFile
+  ? {guildId: guild, ownerId: owner, file: keepSigningKeyFile}
   : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
@@ -24,11 +25,9 @@ const firefox = {guildId:guild,ownerId:owner,path:firefoxTogglePath(Bun.env.FIRE
 const funnel = createFunnelControl();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const commands = [
-  new SlashCommandBuilder().setName("status").setDescription("Check homeserver, Minecraft or NamBot status")
-    .addSubcommand(c=>c.setName("server").setDescription("Host resources and all Docker containers"))
+  new SlashCommandBuilder().setName("status").setDescription("Check Minecraft or NamBot status")
     .addSubcommand(c=>c.setName("minecraft").setDescription("Minecraft container health and resource usage"))
     .addSubcommand(c=>c.setName("bot").setDescription("NamBot uptime, latency and process resources")),
-  new SlashCommandBuilder().setName("mc").setDescription("Start Minecraft if stopped, or gracefully stop it if running"),
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
 let activity: string = nextActivity();
@@ -74,14 +73,21 @@ client.once(Events.ClientReady, async c=>{
     let global = false;
     try {
       for (const command of commands) await app.commands.create(command.setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall).setContexts(InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel).toJSON());
-      for (const [, command] of await app.commands.fetch()) if (command.name === "ephemeral") await command.delete();
       global = true;
     } catch { log("warn", "global_registration_failed"); }
+    // Clean only commands this deployment owns. The runtime rejects stale sensitive global calls.
+    try {
+      for (const [, command] of await app.commands.fetch()) if (staleGlobalCommands.has(command.name)) await command.delete();
+    } catch { log("warn","stale_global_cleanup_failed"); }
+    try {
+      await app.commands.create(privateOwnerCommand.toJSON());
+      log("info","owner_menu_registered");
+    } catch { log("warn","owner_menu_registration_failed"); }
     const target = await c.guilds.fetch(guild);
     if (global) {
-      for (const command of await target.commands.fetch()) if (command[1].name === "ephemeral" || commands.some(x=>x.name===command[1].name)) await command[1].delete();
+      for (const command of await target.commands.fetch()) if (command[1].name === "ephemeral" || command[1].name === "owner" || commands.some(x=>x.name===command[1].name)) await command[1].delete();
     } else {
-      for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
+      for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral" || command.name === "owner") await command.delete();
       for (const command of commands) {
         const {integration_types, contexts, ...local} = command.toJSON();
         await target.commands.create(local);
@@ -89,32 +95,32 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
-    if (keepAccess) {
-      try { await target.commands.create(keepCodeCommand.toJSON()); log("info", "keep_code_registered"); }
-      catch { log("warn", "keep_code_registration_failed"); }
-    }
-    try {
-      if (firefox.path) await target.commands.create(firefoxCommand.toJSON());
-      else for (const [, command] of await target.commands.fetch()) if (command.name === "firefox") await command.delete();
-    } catch { log("warn", "firefox_registration_failed"); }
-    try { await target.commands.create(funnelCommand.toJSON()); log("info","funnel_registered"); }
-    catch { log("warn","funnel_registration_failed"); }
+    const protectedCommands = [hostStatusCommand, minecraftToggleCommand, funnelCommand,
+      ...(keepAccess ? [keepCodeCommand] : []), ...(firefox.path ? [firefoxCommand] : [])];
     if (updateChannelId) {
-      try {
-        await updateChannel();
-        await target.commands.create(updateCommand.toJSON());
-        for (const [, cmd] of await target.commands.fetch()) if (cmd.name === "update-server") await cmd.delete();
-        log("info","server_update_registered");
-      }
-      catch { log("warn","server_update_registration_failed"); }
+      try { await updateChannel(); protectedCommands.push(updateCommand); }
+      catch { log("warn","server_update_channel_unavailable"); }
     }
+    for (const command of protectedCommands) {
+      try { await target.commands.create(restrictedGuildPayload(command.toJSON())); }
+      catch { log("warn","protected_registration_failed",{command:command.name}); }
+    }
+    const enabled = new Set(protectedCommands.map(c=>c.name));
+    for (const [, command] of await target.commands.fetch()) {
+      if ((isSensitiveGuildCommand(command.name) && !enabled.has(command.name)) || command.name==="update-server") await command.delete();
+    }
+    log("info","protected_registration_complete");
     void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status server** — Host resources and Docker containers.\n**/status minecraft** — Minecraft container state and health.\n**/status bot** — NamBot uptime, latency and process resources.\n**/mc** — Toggle Minecraft; run again to reverse.\n**/music search**, **play**, **queue**, **skip**, **stop** — Play local Jellyfin tracks in a voice channel in the configured server.\nResponses are private. Status commands offer Reveal to publish the exact health report." + (firefox.path ? "\n**/firefox** — Toggle private homeserver Firefox in the configured server." : "");
-const operationsHelp = "\n**/funnel list** — List public routes.\n**/funnel toggle** — Switch Keep’s API between public and tailnet-only access."
+const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
+const privateGuildHelp = "\n**/host-status** — Private host resources and Docker inventory.\n**/mc** — Toggle Minecraft."
+  + "\n**/music** — Play local Jellyfin tracks in the configured server."
+  + "\n**/funnel** — List or toggle the approved public route."
+  + (firefox.path ? "\n**/firefox** — Toggle private Firefox." : "")
+  + (keepAccess ? "\n**/keep-code** — Get a single-use Keep workspace creation code." : "")
   + (updateChannelId ? "\n**/update-system** — Update the homeserver and schedule a reboot." : "");
 function botStatus() {
   const m = process.memoryUsage();
@@ -127,17 +133,33 @@ async function combinedStatus() {
   return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
 }
 const cooldowns = new Cooldowns();
+const ownerOperations = {host:combinedStatus,toggleMinecraft,wait:(op:"host-status"|"mc")=>cooldowns.take(op==="host-status"?"status":"mc")};
 const mentions = {parse: [] as []};
 const reveals = new RevealStore();
 const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
+  if (i.isButton() && isOwnerControl(i.customId)) {
+    try { await replyOwnerControl(i,owner,ownerOperations); }
+    catch { log("warn","owner_control_reply_failed"); }
+    return;
+  }
+  if (i.isChatInputCommand() && i.commandName === "owner") {
+    try { await replyOwnerMenu(i,owner); }
+    catch { log("warn","owner_menu_reply_failed"); }
+    return;
+  }
+  if (i.isChatInputCommand() && isSensitiveGuildCommand(i.commandName) && !guildOwner(i,owner,guild)) {
+    await i.reply(privateReply("Not authorized.")).catch(()=>{});
+    return;
+  }
+  if (i.isChatInputCommand() && (i.commandName === "host-status" || i.commandName === "mc")) {
+    try { await replyOwnerOperation(i,i.commandName,ownerOperations); }
+    catch { log("warn","owner_operation_reply_failed"); }
+    return;
+  }
   if (i.isChatInputCommand() && (i.commandName === "funnel" || i.commandName === "update-system")) {
-    if (i.guildId !== guild || i.user.id !== owner) {
-      await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
-      return;
-    }
     if (i.commandName === "update-system") {
       // Old Discord clients may still submit the retired boolean. Never treat it as direct invocation.
       if (i.options.data.length !== 0) {
@@ -145,7 +167,6 @@ client.on(Events.InteractionCreate, async i=>{
         return;
       }
       let announced = false;
-      const privateReply = (content: string) => ({content,flags:MessageFlags.Ephemeral as const,allowedMentions:noticeMentions});
       try {
         await i.reply(privateReply("Update requested. Status will appear in the server-log channel."));
         const channel = await updateChannel();
@@ -191,7 +212,7 @@ client.on(Events.InteractionCreate, async i=>{
     return;
   }
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
-  if(i.isChatInputCommand() && !["status","mc","help","music"].includes(i.commandName)) return;
+  if(i.isChatInputCommand() && !["status","help","music"].includes(i.commandName)) return;
   const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
   if (!authorized(i.user.id,i.guildId,personal,owner,guild)) {
     log("warn", "authorization_denied");
@@ -226,11 +247,11 @@ client.on(Events.InteractionCreate, async i=>{
       return;
     }
     const kind = (i.commandName==="status" ? i.options.getSubcommand() : i.commandName) as CommandKind;
-    if (!["mc","help","server","minecraft","bot"].includes(kind)) { await i.editReply("Command updated. Use /help."); return; }
+    if (!["help","minecraft","bot"].includes(kind)) { await i.editReply(i.guildId===guild ? "Use /host-status for homeserver details." : "Use /owner in a DM for homeserver details."); return; }
     command = i.commandName === "status" ? "status " + kind : i.commandName;
     log("info", "command_started", {command});
-    const result = kind==="mc" ? await toggleMinecraft() : kind==="help" ? help+operationsHelp : kind==="server" ? await combinedStatus() : kind==="minecraft" ? await minecraftStatus() : botStatus();
-    const title = {mc:"Minecraft",help:"NamBot guide",server:"Homeserver status",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
+    const result = kind==="help" ? help+(i.guildId===guild ? privateGuildHelp : "\nOpen /owner in a DM with your User Install for your private controls.") : kind==="minecraft" ? await minecraftStatus() : botStatus();
+    const title = {help:"NamBot guide",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
     const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
     const components: ActionRowBuilder<ButtonBuilder>[] = [];
     if (i.commandName === "status") {

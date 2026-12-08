@@ -4,7 +4,6 @@ import { MessageFlags, SlashCommandBuilder, type InteractionReplyOptions } from 
 export interface KeepCodeAccess {
   guildId: string;
   ownerId: string;
-  friendId: string;
   file: string;
 }
 
@@ -29,7 +28,7 @@ export async function keepCodeText(
   read = (path: string) => Bun.file(path).text(),
 ): Promise<string> {
   if (!access || context.guildId !== access.guildId ||
-      (context.userId !== access.ownerId && context.userId !== access.friendId)) {
+      context.userId !== access.ownerId) {
     return "Not authorized.";
   }
   try {
