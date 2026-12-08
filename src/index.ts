@@ -6,6 +6,7 @@ import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
 import { VoiceControl, resolveVoiceAck } from "./voice-control";
 import { voiceControlPreference } from "./voice-control-preference";
+import { commandChoices } from "./command-autocomplete";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -177,6 +178,18 @@ const reveals = new RevealStore();
 const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
+  if(i.isAutocomplete()){
+    if(i.commandName!=="music"&&i.commandName!=="autoresponse")return;
+    let choices:{name:string;value:string}[]=[];
+    try{
+      choices=commandChoices(i,owner,guild,{
+        music:query=>music.autocomplete(query),
+        autoresponse:(channel,query)=>autoresponses?.autocomplete(channel,query)??[],
+      });
+    }catch{log("warn","autocomplete_unavailable");}
+    await i.respond(choices).catch(()=>log("warn","autocomplete_reply_failed"));
+    return;
+  }
   if (!i.isChatInputCommand() && !i.isButton()) return;
   if (i.isChatInputCommand() && i.commandName === "autoresponse") {
     if (!guildCommandAccess(i,owner,guild)) {

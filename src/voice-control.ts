@@ -4,7 +4,7 @@ import { log } from "./logger";
 import type { MusicReply } from "./music-command";
 import type { MusicVoice, VoiceTextOrigin } from "./music-voice";
 import type { VoiceControlPreference } from "./voice-control-preference";
-import { isVoiceSkip, voiceSkipPhrases } from "./voice-skip";
+import { isVoiceSkip } from "./voice-skip";
 import { VoiceTranscriber } from "./voice-transcriber";
 
 type VoiceAck=()=>Promise<void>;
@@ -23,10 +23,7 @@ export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
   };
 }
 
-function instructions(){
-  const names=voiceSkipPhrases.map(phrase=>"`"+phrase+"`").join(", ");
-  return "While a track plays, say one of: "+names+". A successful skip is acknowledged in the text channel where that track was requested.";
-}
+const instructions="While a track you started plays, say only `skip`. A successful skip is acknowledged in the text channel where that track was requested.";
 
 export class VoiceControl {
   private nextCapture=0;
@@ -56,10 +53,10 @@ export class VoiceControl {
       if(!this.available)return {content:"Local speech recognition is unavailable. Voice controls were not changed.",visible:false};
       if(!this.preference.setEnabled(true))return {content:"Couldn’t save the opt-in. Check the local voice setting.",visible:false};
       log("info","voice_control_opted_in");
-      return {content:"Voice controls are on for you only. NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions(),visible:true};
+      return {content:"Voice controls are on for you only. NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions,visible:true};
     }
     if(!this.available)return {content:"Local speech recognition is unavailable.",visible:false};
-    return {content:this.enabled?"Voice controls are on for you only. "+instructions()
+    return {content:this.enabled?"Voice controls are on for you only. "+instructions
       :"Voice controls are off. Choose Opt in to enable them in `/music voice-control`.",visible:true};
   }
 
@@ -76,6 +73,7 @@ export class VoiceControl {
     if(!eligible())return;
     const attempt=this.voice.prepareVoiceCommand(this.owner,eligible);
     if(!attempt)return;
+    if(attempt.host!==this.owner){attempt.close();return;}
     this.busy=true;
     this.nextCapture=Date.now()+2500;
     try {

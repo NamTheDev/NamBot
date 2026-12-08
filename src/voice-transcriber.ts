@@ -49,7 +49,7 @@ export class VoiceTranscriber {
     try{
       await writeFile(input,pcmToWav(pcm),{mode:0o600,flag:"wx"});
       await run(this.whisper,["-m",this.weights,"-ng","-t","2","-l","en","-nt",
-        "-ac","224","-bs","1","-bo","1","-nf","-otxt","-of",stem,"-f",input],Buffer.alloc(0),10_000,2048,signal);
+        "-ac","224","-bs","4","-bo","4","-nf","-otxt","-of",stem,"-f",input],Buffer.alloc(0),10_000,2048,signal);
       signal.throwIfAborted();
       return (await readFile(stem+".txt","utf8")).trim().replace(/\r/g,"");
     }finally{await rm(dir,{recursive:true,force:true});}
