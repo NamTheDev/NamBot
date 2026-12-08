@@ -156,7 +156,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music dashboard** — Open private music controls.\n**/music voice-control usage** — See how spoken playback commands work.\n**/autoresponse** — Manage saved automatic replies in this channel.";
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music search** — Browse albums and track details privately.\n**/music dashboard** — Open private music controls.\n**/music voice-control usage** — See how spoken playback commands work.\n**/autoresponse** — Manage saved automatic replies in this channel.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
