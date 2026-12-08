@@ -46,7 +46,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
 const voiceControl = new VoiceControl(music.voice, owner,
-  voiceControlPreference(fileURLToPath(new URL("../state/voice-control",import.meta.url))),
+  voiceControlPreference(fileURLToPath(new URL("../state/voice-control",import.meta.url)),owner),
   (speaker,channel)=>client.guilds.cache.get(guild)?.voiceStates.cache.get(speaker)?.channelId===channel,
   resolveVoiceAck(client,guild),
 );
