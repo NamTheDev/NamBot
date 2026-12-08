@@ -1,0 +1,102 @@
+import { ChannelType, PermissionFlagsBits } from "discord.js";
+import type { Client } from "discord.js";
+import { log } from "./logger";
+import type { MusicReply } from "./music-command";
+import type { MusicVoice, VoiceTextOrigin } from "./music-voice";
+import type { VoiceControlPreference } from "./voice-control-preference";
+import { isVoiceSkip, voiceSkipPhrases } from "./voice-skip";
+import { VoiceTranscriber } from "./voice-transcriber";
+
+type VoiceAck=()=>Promise<void>;
+type ResolveAck=(origin:VoiceTextOrigin)=>Promise<VoiceAck|undefined>;
+type Transcriber=Pick<VoiceTranscriber,"available"|"transcribe">;
+type Playback=Pick<MusicVoice,"onSpeaker"|"prepareVoiceCommand"|"privacyChanged">;
+export type VoiceControlMode="opt-in"|"opt-out"|"status";
+
+export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
+  return async origin=>{
+    if(origin.guild!==guild||!client.user)return;
+    const channel=await client.channels.fetch(origin.channel);
+    if(channel?.type!==ChannelType.GuildText||channel.guildId!==guild||channel.id!==origin.channel||
+      !channel.permissionsFor(client.user)?.has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.SendMessages]))return;
+    return async()=>{await channel.send({content:"Skipped the current track.",allowedMentions:{parse:[]}});};
+  };
+}
+
+function instructions(){
+  const names=voiceSkipPhrases.map(phrase=>"`"+phrase+"`").join(", ");
+  return "While a track plays, say one of: "+names+". A successful skip is acknowledged in the text channel where that track was requested.";
+}
+
+export class VoiceControl {
+  private nextCapture=0;
+  private busy=false;
+  private readonly diagnostics=new Map<string,number>();
+  get available(){return this.transcriber.available;}
+  get enabled(){return this.preference.enabled();}
+
+  constructor(private readonly voice:Playback,private readonly owner:string,private readonly preference:VoiceControlPreference,
+    private readonly ownerInVoice:(channel:string)=>boolean,private readonly acknowledgement:ResolveAck,
+    private readonly transcriber:Transcriber=new VoiceTranscriber()){
+    voice.onSpeaker=(speaker,channel)=>speaker===this.owner
+      ?this.heard(channel).catch(()=>log("warn","voice_control_failed"))
+      :Promise.resolve();
+  }
+
+  configure(mode:VoiceControlMode):MusicReply {
+    if(mode==="opt-out"){
+      const saved=this.preference.setEnabled(false);
+      this.voice.privacyChanged();
+      log(saved?"info":"warn",saved?"voice_control_opted_out":"voice_control_opt_out_not_saved");
+      return saved
+        ?{content:"Voice controls are off. NamBot is no longer processing your voice.",visible:true}
+        :{content:"Voice controls are off for now, but the opt-out could not be saved. Check the setting before the next restart.",visible:false};
+    }
+    if(mode==="opt-in"){
+      if(!this.available)return {content:"Local speech recognition is unavailable. Voice controls were not changed.",visible:false};
+      if(!this.preference.setEnabled(true))return {content:"Couldn’t save the opt-in. Check the local voice setting.",visible:false};
+      log("info","voice_control_opted_in");
+      return {content:"Voice controls are on for you only. NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions(),visible:true};
+    }
+    if(!this.available)return {content:"Local speech recognition is unavailable.",visible:false};
+    return {content:this.enabled?"Voice controls are on for you only. "+instructions()
+      :"Voice controls are off. Choose Opt in to enable them in `/music voice-control`.",visible:true};
+  }
+
+  private diagnostic(event:"voice_capture_started"|"voice_capture_empty"|"voice_control_no_match"){
+    const now=Date.now();
+    if(now<(this.diagnostics.get(event)??0))return;
+    this.diagnostics.set(event,now+30_000);
+    log("info",event);
+  }
+
+  private async heard(channel:string){
+    if(this.busy||Date.now()<this.nextCapture||!this.enabled||!this.available)return;
+    const eligible=()=>this.enabled&&this.ownerInVoice(channel);
+    if(!eligible())return;
+    const attempt=this.voice.prepareVoiceCommand(this.owner,eligible);
+    if(!attempt)return;
+    this.busy=true;
+    this.nextCapture=Date.now()+2500;
+    try {
+      this.diagnostic("voice_capture_started");
+      const packets=await attempt.capture();
+      if(!attempt.valid())return;
+      if(!packets){this.diagnostic("voice_capture_empty");return;}
+      let text:string;
+      try{text=await this.transcriber.transcribe(packets,attempt.signal);}
+      finally{packets.length=0;}
+      if(!attempt.valid())return;
+      if(!isVoiceSkip(text)){this.diagnostic("voice_control_no_match");return;}
+      const acknowledge=await this.acknowledgement(attempt.origin).catch(()=>undefined);
+      if(!attempt.valid())return;
+      if(!acknowledge){log("warn","voice_control_origin_unavailable");return;}
+      if(!attempt.skip())return;
+      this.nextCapture=Date.now()+2500;
+      log("info","voice_track_skipped");
+      await acknowledge().catch(()=>log("warn","voice_control_ack_failed"));
+    } catch {
+      if(!attempt.signal.aborted)log("warn","voice_transcription_failed");
+    } finally {attempt.close();this.busy=false;}
+  }
+}

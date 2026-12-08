@@ -4,8 +4,8 @@ import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runS
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
-import { VoiceSuggestions, voiceSuggestionsCommand } from "./voice-suggestions";
-import { ownerVoicePreference } from "./owner-voice-preference";
+import { VoiceControl, resolveVoiceAck } from "./voice-control";
+import { voiceControlPreference } from "./voice-control-preference";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -14,7 +14,7 @@ import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
 import { AutoResponses, autoresponseCommand } from "./autoresponse";
 import { fileURLToPath } from "node:url";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "help" | "minecraft" | "bot";
@@ -42,10 +42,11 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   ...(plainAutoresponses ? [GatewayIntentBits.MessageContent] : [])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
-const voiceSuggestions = new VoiceSuggestions(client, music.voice, guild, owner, ownerVoicePreference(
-  Bun.env.VOICE_SUGGESTIONS_OWNER_AUTO==="true",
-  fileURLToPath(new URL("../state/owner-voice-suggestions.disabled", import.meta.url)),
-));
+const voiceControl = new VoiceControl(music.voice, owner,
+  voiceControlPreference(fileURLToPath(new URL("../state/voice-control",import.meta.url))),
+  channel=>client.guilds.cache.get(guild)?.voiceStates.cache.get(owner)?.channelId===channel,
+  resolveVoiceAck(client,guild),
+);
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -109,13 +110,15 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
-    try { await target.commands.create(voiceSuggestionsCommand.toJSON()); log("info","voice_suggestions_registered"); }
-    catch { log("warn","voice_suggestions_registration_failed"); }
     try { await target.commands.create(autoresponseCommand.toJSON()); log("info", "autoresponse_registered"); }
     catch { log("warn", "autoresponse_registration_failed"); }
     await target.commands.create(guildOwnerCommand.toJSON());
     if (keepAccess) await target.commands.create({...keepCodeCommand.toJSON(),default_member_permissions:"0"});
     for (const [, command] of await target.commands.fetch()) {
+      if(command.type===ApplicationCommandType.ChatInput&&command.name==="voice-suggestions"){
+        try{await command.delete();log("info","legacy_voice_suggestions_removed");}
+        catch{log("warn","legacy_voice_suggestions_cleanup_failed");}
+      }
       if (isFormerOwnerCommand(command.name) || (command.name==="keep-code" && !keepAccess)) await command.delete();
     }
     log("info","owner_guild_menu_registered");
@@ -125,7 +128,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/autoresponse** — Manage saved automatic replies in this channel.";
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music voice-control** — Opt in or out of spoken playback commands.\n**/autoresponse** — Manage saved automatic replies in this channel.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -175,14 +178,6 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
-  if(i.isChatInputCommand()&&i.commandName==="voice-suggestions"){
-    try{await voiceSuggestions.command(i);}catch{log("warn","voice_consent_reply_failed");}
-    return;
-  }
-  if(i.isButton()&&i.customId.startsWith("music-suggest:")){
-    try{await voiceSuggestions.button(i);}catch{log("warn","voice_suggestion_reply_failed");}
-    return;
-  }
   if (i.isChatInputCommand() && i.commandName === "autoresponse") {
     if (!guildCommandAccess(i,owner,guild)) {
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
@@ -222,6 +217,10 @@ client.on(Events.InteractionCreate, async i=>{
   }
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
   if(i.isChatInputCommand() && !["status","help","music"].includes(i.commandName)) return;
+  if(i.isChatInputCommand()&&i.commandName==="music"&&!guildCommandAccess(i,owner,guild)){
+    await i.reply(privateReply("Not authorized.")).catch(()=>{});
+    return;
+  }
   const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
   if (!authorized(i.user.id,i.guildId,personal,owner,guild)) {
     log("warn", "authorization_denied");
@@ -250,8 +249,14 @@ client.on(Events.InteractionCreate, async i=>{
     if (i.commandName === "music") {
       command = "music " + i.options.getSubcommand();
       log("info", "command_started", {command});
-      const result = await music.run(i, guild, voiceSuggestions.available);
-      await i.editReply({content: result, components: [], allowedMentions: mentions});
+      const result = await music.run(i, guild, voiceControl);
+      if(result.visible&&i.channel?.type===ChannelType.GuildText&&i.channel.guildId===guild){
+        // Resolve the original private defer before sending a public follow-up.
+        await i.editReply({content:"Posted in this channel.",allowedMentions:mentions});
+        await i.followUp({content:result.content,allowedMentions:mentions});
+      } else {
+        await i.editReply({content:result.content,components:[],allowedMentions:mentions});
+      }
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
@@ -281,7 +286,6 @@ client.on(Events.MessageCreate, message=>{
   }
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
-  if(state.guild.id===guild)voiceSuggestions.voiceStateChanged(state.id,state.channelId);
   if (!music.voice.channelId || state.guild.id !== music.voice.guildId) return;
   if ((state.id === owner || state.id === client.user?.id) && state.channelId !== music.voice.channelId) music.voice.stop();
 });

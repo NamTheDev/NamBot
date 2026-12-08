@@ -22,7 +22,7 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 - `/help`: display the command guide.
 - `/autoresponse`: manage saved exact-match replies in the current channel.
 
-Command replies are private. Automatic replies go only to the channel of their saved rule. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
+Command replies are private except successful music responses in regular guild text channels. Automatic replies go only to the channel of their saved rule. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
 
 Only the exact configured owner can start commands; Administrator does not bypass that check. In the configured guild, use `/owner` from the Guild Install. In a bot DM or a private channel that supports personal apps, use `/owner` from your own User Install. The bot rechecks the user ID and the authorizing installation on every click. The guild menu defaults disabled for regular members. Discord may still show its name to Administrators; if the configured owner is not an Administrator, an authorized server manager can grant access under **Server Settings → Integrations → NamBot**.
 
@@ -79,7 +79,7 @@ Authorized commands have independent cooldowns: status 5 seconds (shared across 
 
 Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of the Jellyfin Music folder. The NamBot account needs read/traverse access, and `ffmpeg` with `libopus` must be on the service PATH. No Jellyfin API key is needed.
 
-Music commands are private to the configured owner in the configured Discord server. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
+Only the configured owner can run music commands in the configured Discord server. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
 
 - `/music search query`: Find an artist, album, or track.
 - `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Use a track ID returned by search to resolve multiple matches.
@@ -88,15 +88,12 @@ Music commands are private to the configured owner in the configured Discord ser
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
-### Automatic voice skip suggestions
+### Owner voice controls
 
-Set `VOICE_SUGGESTIONS_OWNER_AUTO=true` locally only with the configured owner’s explicit agreement. The owner then needs no slash command. Other listeners are heard only after they run `/voice-suggestions opt-in` and confirm the notice; their consent ends on leaving, changing channels, opting out, or restarting NamBot. `/voice-suggestions status` and `/voice-suggestions opt-out` are available in the configured guild.
-
-**Don’t suggest anymore** in the speaker’s private DM revokes their consent and cancels pending requests. For the configured owner it also saves automatic opt-out in the ignored `state/owner-voice-suggestions.disabled` marker; it stores no audio or identity. Fresh session consent can still be given using the existing consent notice. Remove the marker locally to restore owner automatic suggestions only with their agreement.
-
-While music plays, NamBot can capture one bounded clip at a time only from a consenting speaker in its voice channel. “Skip this song” can trigger a private suggestion directly. A paraphrase addressed to NamBot may use local llama.cpp. It varies the wording and mentions only the speaker in their own DM. If the speaker is the owner, only their confirmation skips. Other listeners can ask the owner to approve; they cannot control playback. The voice session and track must still match at every confirmation. There is no automatic skip.
-
-There is no retained recording or cloud inference. Temporary Whisper files stay in private RAM-backed storage and are removed afterward. Recordings and transcripts do not go in logs or Discord messages. Manual `/music skip` is still available to the owner.
+- In the configured server, open `/music voice-control`. Choose **Opt in**, **Opt out**, or **Status**. Direct voice control starts off; opt-in and opt-out persist locally across restarts in `state/voice-control`. No guest or other member is processed. Opting out cancels in-flight recognition immediately. The retired `/voice-suggestions` command and settings do not authorize direct voice commands.
+- Start music with `/music play` in a regular guild text channel while in a regular voice channel. Say **skip**, **skip this song**, **skip the song**, **skip this track**, or **next track**. Only a whole, allowlisted phrase is accepted. It skips directly if you are still eligible and the same track is playing, then acknowledges in the exact text channel where that track was requested. There are no DMs or fallback channels. If the origin cannot be verified or the bot cannot post there, it does not skip.
+- Whisper transcribes one bounded owner clip at a time while music plays; no language model classifies or acts on it. Temporary files use private RAM-backed storage and are removed afterward. Audio and transcripts are not retained, sent to a cloud service, or logged. Manual `/music skip` is still available.
+- Successful music commands in regular guild text channels are visible there. Authorization failures and errors remain private; output does not include paths or credentials.
 
 ### Optional Keep code command
 

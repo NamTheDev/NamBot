@@ -21,41 +21,42 @@ export function ffmpegArgs(path: string, format: string) {
     "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", "96k", "-application", "audio", "-f", "opus", "pipe:1"];
 }
 
+export type VoiceTextOrigin = Readonly<{ guild: string; channel: string }>;
+type QueueEntry = { track: Track; origin?: VoiceTextOrigin };
+
 type Session = {
   channel: string;
   guild: string;
   connection: VoiceConnection;
   player: AudioPlayer;
-  queue: Track[];
+  queue: QueueEntry[];
   ready: boolean;
   generation: number;
-  track?: Track;
+  track?: QueueEntry;
   child?: ChildProcess;
   idle?: ReturnType<typeof setTimeout>;
   onSpeaking?: (speaker:string)=>void;
 };
 
-export interface VoiceTarget {
+export interface VoiceAttempt {
+  readonly signal: AbortSignal;
+  readonly origin: VoiceTextOrigin;
   valid(): boolean;
   skip(): boolean;
-}
-interface VoiceAttempt {
-  readonly signal: AbortSignal;
-  readonly target: VoiceTarget;
-  valid(): boolean;
   capture(): Promise<Buffer[]|undefined>;
   close(): void;
 }
 export class MusicVoice {
   private session?: Session;
   private attempt?: VoiceAttempt;
-  onSpeaker?: (speaker:string,channel:string)=>void;
+  onSpeaker?: (speaker:string,channel:string)=>Promise<void>;
   constructor(private readonly root: string | undefined) {}
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
 
-  async enqueue(channel: VoiceChannel, track: Track, receive=false): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
+  async enqueue(channel: VoiceChannel, track: Track, receive=false, origin?:VoiceTextOrigin): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
     if (!this.root) return "unavailable";
+    const entry:QueueEntry={track,origin};
     let s = this.session;
     const action=Policy.voice_enqueue(bit(!!s && s.channel!==channel.id),
       bit(!!s && s.queue.length>=MAX_QUEUE),bit(!!s && (!s.ready || !!s.track))).$;
@@ -63,7 +64,7 @@ export class MusicVoice {
     if (action==="VoiceFull") return "full";
     if (action!=="StartPlayback" && action!=="Enqueue") return "unavailable";
     if (s) {
-      s.queue.push(track);
+      s.queue.push(entry);
       if (action==="Enqueue") return "queued";
       return await this.advance(s) ? "started" : "unavailable";
     }
@@ -73,13 +74,13 @@ export class MusicVoice {
       selfDeaf: !receive, selfMute: false, daveEncryption: true,
     });
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    s = { channel: channel.id, guild: channel.guild.id, connection, player, queue: [track], ready: false, generation: 0 };
+    s = { channel: channel.id, guild: channel.guild.id, connection, player, queue: [entry], ready: false, generation: 0 };
     const current = s;
     this.session = current;
     if(receive){
       current.onSpeaking=speaker=>{
         if(this.session===current&&current.ready&&current.player.state.status===AudioPlayerStatus.Playing)
-          this.onSpeaker?.(speaker,current.channel);
+          void this.onSpeaker?.(speaker,current.channel);
       };
       connection.receiver.speaking.on("start",current.onSpeaking);
     }
@@ -112,9 +113,9 @@ export class MusicVoice {
     }
   }
 
-  prepareSuggestion(speaker:string, eligible:()=>boolean):VoiceAttempt|undefined {
-    const s=this.session;
-    if(this.attempt||!s?.track||!s.ready||s.connection.joinConfig.selfDeaf||
+  prepareVoiceCommand(speaker:string, eligible:()=>boolean):VoiceAttempt|undefined {
+    const s=this.session, origin=s?.track?.origin;
+    if(this.attempt||!s||!origin||origin.guild!==s.guild||!s.ready||s.connection.joinConfig.selfDeaf||
       s.player.state.status!==AudioPlayerStatus.Playing||!eligible())return;
     const generation=s.generation, controller=new AbortController();
     let started=false;
@@ -122,8 +123,8 @@ export class MusicVoice {
       s.connection.state.status===VoiceConnectionStatus.Ready&&s.player.state.status===AudioPlayerStatus.Playing&&eligible();
     const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&stillCurrent();
     const attempt:VoiceAttempt={
-      signal:controller.signal,valid,
-      target:{valid:stillCurrent,skip:()=>stillCurrent()&&this.skip()},
+      signal:controller.signal,origin,valid,
+      skip:()=>valid()&&this.skip(),
       capture:async()=>{
         if(started||!valid())return;
         started=true;
@@ -142,7 +143,7 @@ export class MusicVoice {
 
   snapshot() {
     const s = this.session;
-    return { current: s?.track, queue: s?.queue.slice() ?? [] };
+    return { current: s?.track?.track, queue: s?.queue.map(entry=>entry.track) ?? [] };
   }
 
   skip() {
@@ -178,15 +179,16 @@ export class MusicVoice {
     const root = this.root;
     if (this.session !== s || s.track || !s.ready || !root) return false;
     if (s.idle) clearTimeout(s.idle);
-    const track = s.queue.shift();
-    if (!track) {
+    const entry = s.queue.shift();
+    if (!entry) {
       s.idle = setTimeout(() => {
         if (this.session === s && !s.track && !s.queue.length) this.stop();
       }, IDLE_MS);
       s.idle.unref();
       return false;
     }
-    s.track = track;
+    s.track = entry;
+    const {track}=entry;
     const generation = ++s.generation;
     try {
       const file = await validateTrack(root, track);
