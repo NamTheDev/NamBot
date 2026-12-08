@@ -1,0 +1,132 @@
+import { expect, test } from "bun:test";
+import { ChannelType, MessageFlags } from "discord.js";
+import type { ChatInputCommandInteraction } from "discord.js";
+import { MusicDashboard, type MusicDashboardActions, type MusicDashboardRequest } from "../../src/music-dashboard";
+
+type TestKind = "slash" | "button" | "modal" | "string" | "user";
+type TestReply = { content: string; flags?: number; components?: readonly { toJSON(): unknown }[] };
+type TestEvent = { kind: string; payload?: TestReply; modal?: { custom_id: string } };
+const ACTOR = "100000000000000001", TARGET = "100000000000000002";
+const TRACK = "1827364aac12";
+function mock(options: {
+  kind?: TestKind; customId?: string; actor?: string; channel?: string; guild?: string; source?: string;
+  responseId?: string; value?: string; values?: string[]; afterDefer?: () => void;
+} = {}) {
+  const { kind = "slash", customId = "", actor = ACTOR, guild = "music-guild", channel = "music-chat", source = "dashboard",
+    responseId = "dashboard", value = "artist album", values = [], afterDefer } = options;
+  const seen: TestEvent[] = [];
+  const interaction = {
+    customId, guildId: guild, channelId: channel, channel: { type: ChannelType.GuildText },
+    user: { id: actor }, message: { id: source }, values,
+    fields: { getTextInputValue: (field: string) => { expect(field).toBe("track-query"); return value; } },
+    isButton: () => kind === "button", isStringSelectMenu: () => kind === "string",
+    isUserSelectMenu: () => kind === "user", isModalSubmit: () => kind === "modal",
+    isFromMessage: () => kind === "modal",
+    reply: async (payload: TestReply) => { seen.push({ kind: "reply", payload }); return { resource: { message: { id: responseId } } }; },
+    deferReply: async (payload: TestReply) => { seen.push({ kind: "defer", payload }); afterDefer?.(); },
+    editReply: async (payload: TestReply) => { seen.push({ kind: "edit", payload }); return { id: responseId }; },
+    followUp: async (payload: TestReply) => { seen.push({ kind: "followup", payload }); },
+    showModal: async (modal: { toJSON(): { custom_id: string } }) => { seen.push({ kind: "modal", modal: modal.toJSON() }); },
+  };
+  return { interaction, seen };
+}
+const panelId = (payload: TestReply | undefined, target: string) => {
+  const rows = payload!.components!.map(row => row.toJSON() as {components: { custom_id: string }[]});
+  const hit = rows.flatMap(row => row.components).find(item => item.custom_id.endsWith(":" + target));
+  if (!hit) throw new Error("Missing interaction control");
+  return hit.custom_id;
+};
+const resultId = (payload: TestReply | undefined) => {
+  return (payload?.components?.[0]?.toJSON() as {components: {custom_id:string}[]}).components[0]!.custom_id;
+};
+
+function setup() {
+  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, findCount=0, now=0;
+  const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
+  const reasons: MusicDashboardActions = {
+    mayOpen: () => allows,
+    may: (_i, action) => allows && (action !== "play" || canPlay),
+    guard: () => stamp,
+    find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
+    run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: true }; },
+  };
+  const ui = new MusicDashboard("music-guild", reasons, () => now);
+  const open = async () => {
+    const view = mock();
+    await ui.show(view.interaction as unknown as ChatInputCommandInteraction);
+    return view;
+  };
+  const hit = async (event: ReturnType<typeof mock>) => {
+    expect(await ui.handle(event.interaction as unknown as Parameters<typeof ui.handle>[0])).toBe(true);
+    return event.seen;
+  };
+  return { open, hit, calls, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
+    expire: () => { now += 300_001; }, deny: () => { allows = false; }, denyPlay: () => { canPlay = false; } };
+}
+
+test("panel is private, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
+  const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
+  expect(payload?.flags).toBe(MessageFlags.Ephemeral);
+  expect(payload?.components).toHaveLength(3);
+  for (const name of ["play", "search", "queue", "skip", "stop", "voice-control", "transfer-host"])
+    expect(panelId(payload,name)).toEndWith(":" + name);
+  const customId = panelId(payload, "queue");
+  for (const extra of [{actor:TARGET},{guild:"other-guild"},{channel:"other-chat"},{source:"other-message"}]) {
+    expect((await f.hit(mock({kind:"button",customId,...extra})))[0]?.payload?.content).toContain("expired");
+  }
+  expect(f.calls).toHaveLength(0);
+  f.expire();
+  expect((await f.hit(mock({kind:"button",customId})))[0]?.payload?.flags).toBe(MessageFlags.Ephemeral);
+  expect(f.calls).toHaveLength(0);
+});
+
+test("rechecks authorization and playback guard after acknowledgement and refuses a stale transfer or stop", async () => {
+  const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
+  const stop=panelId(payload,"stop"), transfer=panelId(payload,"transfer-host");
+  const reply=await f.hit(mock({kind:"button",customId:stop,afterDefer:f.change}));
+  expect(reply.map(event=>event.kind)).toEqual(["defer","edit"]);
+  expect(reply[1]?.payload?.content).toContain("changed");
+  expect((await f.hit(mock({kind:"user",customId:transfer,values:[TARGET]})))[0]?.payload?.content).toContain("expired");
+  expect(f.calls).toHaveLength(0);
+  const current=await f.open(), currentTransfer=panelId(current.seen[0]?.payload,"transfer-host");
+  expect((await f.hit(mock({kind:"user",customId:currentTransfer,values:[TARGET, ACTOR]})))[0]?.kind).toBe("reply");
+  await f.hit(mock({kind:"user",customId:currentTransfer,values:[TARGET]}));
+  expect(f.calls).toEqual([{request:{action:"transfer-host",target:TARGET},guard:f.stamp()}]);
+  f.deny();
+  const skip=panelId(current.seen[0]?.payload,"skip");
+  expect((await f.hit(mock({kind:"button",customId:skip})))[0]?.kind).toBe("reply");
+  expect(f.calls).toHaveLength(1);
+});
+
+test("Play/Search offer safe result slots and never accept track IDs that were not offered", async () => {
+  const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
+  for (const action of ["play","search"]) {
+    const modal=(await f.hit(mock({kind:"button",customId:panelId(payload,action)})))[0]?.modal?.custom_id;
+    expect(modal).toBeDefined();
+    const other=await f.hit(mock({kind:"modal",customId:modal!,actor:TARGET}));
+    expect(other[0]?.kind).toBe("reply");
+    const query=await f.hit(mock({kind:"modal",customId:modal!,responseId:"result"}));
+    const select=resultId(query[1]?.payload);
+    expect((await f.hit(mock({kind:"string",customId:select,source:"wrong-result",values:["0"]})))[0]?.kind).toBe("reply");
+    expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:[TRACK]})))[0]?.kind).toBe("reply");
+    const chosen=await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]}));
+    expect(chosen.map(event => event.kind)).toEqual(["defer", "edit", "followup"]);
+    expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]})))[0]?.kind).toBe("reply");
+  }
+  expect(f.finds()).toBe(2);
+  expect(f.calls.map(call=>call.request)).toEqual([{action:"play",query:TRACK},{action:"play",query:TRACK}]);
+});
+
+test("a search-only actor cannot use its results to play, and voice mode accepts only the offered actions", async () => {
+  const f=setup(), view=await f.open(), payload=view.seen[0]?.payload;
+  const search=panelId(payload,"search"), voice=panelId(payload,"voice-control");
+  const modal=(await f.hit(mock({kind:"button",customId:search})))[0]?.modal?.custom_id;
+  f.denyPlay();
+  const query=await f.hit(mock({kind:"modal",customId:modal!}));
+  expect(query[1]?.payload?.components).toBeUndefined();
+  expect(query[1]?.payload?.content).toContain("Example Track");
+  expect(f.calls).toHaveLength(0);
+  expect((await f.hit(mock({kind:"string",customId:voice,values:["self-deafen-all"]})))[0]?.kind).toBe("reply");
+  await f.hit(mock({kind:"string",customId:voice,values:["opt-out"]}));
+  expect(f.calls.map(c=>c.request)).toEqual([{action:"voice-control",mode:"opt-out"}]);
+});

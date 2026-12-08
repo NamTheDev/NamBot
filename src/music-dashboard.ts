@@ -1,0 +1,209 @@
+import { randomBytes } from "node:crypto";
+import {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, escapeMarkdown, MessageFlags, ModalBuilder,
+  StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
+} from "discord.js";
+import type {
+  ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction,
+} from "discord.js";
+import type { MusicReply } from "./music-command";
+
+type Component = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction | UserSelectMenuInteraction;
+export type MusicDashboardInteraction = ChatInputCommandInteraction | Component;
+type Mode = "opt-in" | "opt-out" | "status";
+export type MusicDashboardRequest =
+  | { action: "play" | "search"; query: string }
+  | { action: "queue" | "skip" | "stop" }
+  | { action: "voice-control"; mode: Mode }
+  | { action: "transfer-host"; target: string };
+type Action = MusicDashboardRequest["action"];
+type Guarded = "skip" | "stop" | "transfer-host";
+export type MusicDashboardGuard = string | number | symbol | undefined;
+type Choice = { name: string; value: string };
+export interface MusicDashboardActions {
+  mayOpen(i: MusicDashboardInteraction): boolean;
+  may(i: MusicDashboardInteraction, action: Action): boolean;
+  guard(i: MusicDashboardInteraction, action: Guarded): MusicDashboardGuard;
+  find(i: MusicDashboardInteraction, query: string): readonly Choice[] | Promise<readonly Choice[]>;
+  run(i: MusicDashboardInteraction, request: MusicDashboardRequest, expected?: MusicDashboardGuard): MusicReply | Promise<MusicReply>;
+}
+
+type Panel = {
+  token: string; actor: string; channel: string; message: string; expires: number; busy: boolean;
+  guards: Record<Guarded, MusicDashboardGuard>;
+};
+type Ticket =
+  | { kind: "query"; panel: Panel; message: string; action: "play" | "search" }
+  | { kind: "result"; panel: Panel; message: string; offered: readonly Choice[] };
+
+const PREFIX = "music-dashboard:";
+const QUERY = "track-query";
+const SESSION_MS = 5 * 60_000;
+const LIMIT = 48;
+const mentions = { parse: [] as [] };
+const secret = () => randomBytes(12).toString("hex");
+const buttons = [
+  ["play", "Play", ButtonStyle.Primary],
+  ["search", "Search", ButtonStyle.Secondary],
+  ["queue", "Queue", ButtonStyle.Secondary],
+  ["skip", "Skip", ButtonStyle.Secondary],
+  ["stop", "Stop", ButtonStyle.Danger],
+] as const;
+const modes = [
+  { label: "Opt in", value: "opt-in" },
+  { label: "Opt out", value: "opt-out" },
+  { label: "Status", value: "status" },
+] as const;
+const guarded = (action: Action): action is Guarded => action === "skip" || action === "stop" || action === "transfer-host";
+const readId = (customId: string) => /^music-dashboard:(panel|query|result):([a-f0-9]{24})(?::([a-z-]+))?$/.exec(customId);
+
+export class MusicDashboard {
+  private readonly panels = new Map<string, Panel>();
+  private readonly tickets = new Map<string, Ticket>();
+  constructor(private readonly guild: string, private readonly actions: MusicDashboardActions, private readonly now = Date.now) {}
+
+  private prune() {
+    for (const [key, panel] of this.panels) if (panel.expires <= this.now()) this.panels.delete(key);
+    while (this.panels.size >= LIMIT) this.panels.delete(this.panels.keys().next().value!);
+    for (const [key, ticket] of this.tickets) if (this.panels.get(ticket.panel.token) !== ticket.panel) this.tickets.delete(key);
+    while (this.tickets.size >= LIMIT) this.tickets.delete(this.tickets.keys().next().value!);
+  }
+
+  private open(i: MusicDashboardInteraction) { return i.guildId === this.guild && this.actions.mayOpen(i); }
+  private matches(i: Component, panel: Panel, expectedMessage: string) {
+    return this.panels.get(panel.token) === panel && panel.expires > this.now() &&
+      panel.actor === i.user.id && panel.channel === i.channelId && i.message?.id === expectedMessage && this.open(i);
+  }
+  private canRun(i: MusicDashboardInteraction, panel: Panel, action: Action) {
+    return this.panels.get(panel.token) === panel && panel.expires > this.now() &&
+      this.open(i) && panel.actor === i.user.id && panel.channel === i.channelId && this.actions.may(i, action) &&
+      (!guarded(action) || Object.is(panel.guards[action], this.actions.guard(i, action)));
+  }
+
+  async show(i: ChatInputCommandInteraction): Promise<void> {
+    if (!this.open(i)) { await i.reply({ content: "Music is not available to you here.", flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
+    this.prune();
+    const token = secret();
+    const guards = {
+      skip: this.actions.guard(i, "skip"),
+      stop: this.actions.guard(i, "stop"),
+      "transfer-host": this.actions.guard(i, "transfer-host"),
+    };
+    const id = (name: string) => PREFIX + "panel:" + token + ":" + name;
+    const main = new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons.map(([action, label, style]) =>
+      new ButtonBuilder().setCustomId(id(action)).setLabel(label).setStyle(style).setDisabled(!this.actions.may(i, action))));
+    const voice = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder()
+      .setCustomId(id("voice-control")).setPlaceholder("Voice control").addOptions(...modes)
+      .setDisabled(!this.actions.may(i, "voice-control")));
+    const transfer = new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder()
+      .setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)
+      .setDisabled(!this.actions.may(i, "transfer-host")));
+    const sent = await i.reply({ content: "**Music dashboard**\nOnly you can use this panel. It expires after 5 minutes.",
+      components: [main, voice, transfer], flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
+    const message = sent.resource?.message ?? await i.fetchReply();
+    this.panels.set(token, { token, actor: i.user.id, channel: i.channelId, message: message.id,
+      expires: this.now() + SESSION_MS, busy: false, guards });
+  }
+
+  private async deny(i: Component) {
+    await i.reply({ content: "This music control is unavailable or expired. Open /music dashboard again.",
+      flags: MessageFlags.Ephemeral, allowedMentions: mentions });
+  }
+
+  private async run(i: Component, panel: Panel, request: MusicDashboardRequest) {
+    if (panel.busy || !this.canRun(i, panel, request.action)) return this.deny(i);
+    panel.busy = true;
+    try {
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      if (!this.canRun(i, panel, request.action)) {
+        await i.editReply({ content: "The host or playing track changed. Open /music dashboard again.", allowedMentions: mentions });
+        return;
+      }
+      const expected = guarded(request.action) ? panel.guards[request.action] : undefined;
+      const result = await this.actions.run(i, request, expected);
+      await i.editReply({ content: result.content, allowedMentions: mentions });
+      if (result.visible && i.channel?.type === ChannelType.GuildText) {
+        await i.followUp({ content: result.content, allowedMentions: mentions });
+      }
+    } finally { panel.busy = false; }
+  }
+
+  private async showQuery(i: ButtonInteraction, panel: Panel, action: "play" | "search") {
+    if (!this.canRun(i, panel, action)) return this.deny(i);
+    this.prune();
+    if (this.panels.get(panel.token) !== panel) return this.deny(i);
+    const token = secret();
+    this.tickets.set(token, { kind: "query", panel, message: panel.message, action });
+    const field = new TextInputBuilder().setCustomId(QUERY).setLabel("Song title, artist, or album")
+      .setStyle(TextInputStyle.Short).setMinLength(1).setMaxLength(120).setRequired(true);
+    const modal = new ModalBuilder().setTitle(action === "play" ? "Find a track to play" : "Search music")
+      .setCustomId(PREFIX + "query:" + token).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(field));
+    try { await i.showModal(modal); } catch (error) { this.tickets.delete(token); throw error; }
+  }
+
+  private async query(i: ModalSubmitInteraction, ticket: Extract<Ticket, {kind:"query"}>) {
+    const { panel, action } = ticket;
+    if (!this.canRun(i, panel, action)) return this.deny(i);
+    const query = i.fields.getTextInputValue(QUERY).trim();
+    if (!query || query.length > 120) return this.deny(i);
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const allowed = () => this.canRun(i, panel, action);
+    const unavailable = () => i.editReply({ content: "This music control is unavailable or expired.", allowedMentions: mentions });
+    if (!allowed()) { await unavailable(); return; }
+    const found = await this.actions.find(i, query);
+    if (!allowed()) { await unavailable(); return; }
+    const offered = found.slice(0, 25).filter(choice => /^[a-f0-9]{12}$/.test(choice.value) &&
+      choice.name.length >= 1 && choice.name.length <= 100);
+    if (!offered.length) {
+      await i.editReply({ content: "No local tracks matched. Try another title or artist.", allowedMentions: mentions });
+      return;
+    }
+    if (!this.canRun(i, panel, "play")) {
+      await i.editReply({ content: offered.slice(0, 8).map(choice => "- " + escapeMarkdown(choice.name)).join("\n"), allowedMentions: mentions });
+      return;
+    }
+    this.prune();
+    if (!allowed()) { await unavailable(); return; }
+    const id = secret();
+    const select = new StringSelectMenuBuilder().setCustomId(PREFIX + "result:" + id).setPlaceholder("Choose a track to play")
+      .setMinValues(1).setMaxValues(1).addOptions(...offered.map((choice, index) => ({ label: choice.name, value: String(index) })));
+    const message = await i.editReply({ content: "Choose a match to play or queue.",
+      components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select)], allowedMentions: mentions });
+    this.tickets.set(id, { kind: "result", panel, message: message.id, offered });
+  }
+
+  async handle(i: Component): Promise<boolean> {
+    if (!i.customId.startsWith(PREFIX)) return false;
+    const parts = readId(i.customId);
+    if (!parts) { await this.deny(i); return true; }
+    const [, kind, token, action] = parts;
+    if (kind === "panel") {
+      const panel = this.panels.get(token!);
+      if (!panel || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
+      if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
+      else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop")) await this.run(i, panel, { action });
+      else if (i.isStringSelectMenu() && action === "voice-control" && i.values.length === 1 &&
+        modes.some(mode => mode.value === i.values[0])) {
+        await this.run(i, panel, { action, mode: i.values[0] as Mode });
+      } else if (i.isUserSelectMenu() && action === "transfer-host" && i.values.length === 1 && /^\d{17,20}$/.test(i.values[0]!)) {
+        await this.run(i, panel, { action, target: i.values[0]! });
+      } else await this.deny(i);
+      return true;
+    }
+    const ticket = this.tickets.get(token!);
+    if (action || !ticket || ticket.kind !== kind || !this.matches(i, ticket.panel, ticket.message)) {
+      await this.deny(i);
+      return true;
+    }
+    if (ticket.kind === "query" && i.isModalSubmit() && i.isFromMessage()) {
+      this.tickets.delete(token!);
+      await this.query(i, ticket);
+    } else if (ticket.kind === "result" && i.isStringSelectMenu() && i.values.length === 1 && /^(0|[1-9]\d?)$/.test(i.values[0]!)) {
+      const chosen = ticket.offered[Number(i.values[0])];
+      if (!chosen || !this.canRun(i, ticket.panel, "play")) { await this.deny(i); return true; }
+      this.tickets.delete(token!);
+      await this.run(i, ticket.panel, { action: "play", query: chosen.value });
+    } else await this.deny(i);
+    return true;
+  }
+}
