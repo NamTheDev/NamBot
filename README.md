@@ -88,13 +88,13 @@ Music commands are private to the configured owner in the configured Discord ser
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
-### One-shot voice skip
+### Automatic voice skip suggestions
 
-In the configured guild, start playback while only the configured owner and NamBot are in a regular voice channel. Use `/music listen`, wait for the listening prompt, then say **skip this song**. NamBot subscribes only to the owner for one short clip. A different participant joining, a voice disconnect, a track change, or a timeout cancels the attempt. Ordinary playback in shared channels stays self-deafened.
+In the configured guild, a listener runs `/voice-suggestions opt-in` and accepts the private consent notice. Consent ends if the listener leaves or changes voice channels, opts out, or NamBot restarts. `/voice-suggestions status` and `/voice-suggestions opt-out` are available in the configured guild.
 
-The optional local runtime is read from `~/.local/opt/nambot-voice`. Whisper transcribes locally; the exact phrase uses the Bend-backed decision without calling a model. A proposed skip from llama.cpp never acts by itself: the owner must confirm it privately before that same track changes. The fallback starts an authenticated loopback-only process as needed and stops it afterward; a cold request can take about 25 seconds. A missing or failing runtime leaves the manual `/music skip` command available.
+While music plays, NamBot can capture one bounded clip at a time only from a consenting speaker in its voice channel. “Skip this song” can trigger a private suggestion directly. A paraphrase addressed to NamBot may use local llama.cpp. It varies the wording and mentions only the speaker in their own DM. If the speaker is the owner, only their confirmation skips. Other listeners can ask the owner to approve; they cannot control playback. The voice session and track must still match at every confirmation. There is no automatic skip.
 
-Only short audio is buffered in memory. Whisper uses a private RAM-only temporary directory, removed when inference completes; neither recordings nor transcripts are written to the bot logs. No external inference service is required.
+There is no retained recording or cloud inference. Temporary Whisper files stay in private RAM-backed storage and are removed afterward. Recordings and transcripts do not go in logs or Discord messages. Manual `/music skip` is still available to the owner.
 
 ### Optional Keep code command
 

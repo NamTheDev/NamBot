@@ -32,26 +32,24 @@ type Session = {
   track?: Track;
   child?: ChildProcess;
   idle?: ReturnType<typeof setTimeout>;
+  onSpeaking?: (speaker:string)=>void;
 };
 
-export function privateVoice(channel: VoiceChannel, owner: string, bot: string, requireBot=false): boolean {
-  const states=channel.guild.voiceStates.cache;
-  return states.get(owner)?.channelId===channel.id &&
-    (!requireBot||states.get(bot)?.channelId===channel.id) &&
-    !states.some(s=>s.channelId===channel.id&&s.id!==owner&&s.id!==bot);
+export interface VoiceTarget {
+  valid(): boolean;
+  skip(): boolean;
 }
-
-export interface VoiceAttempt {
-  readonly generation: number;
+interface VoiceAttempt {
   readonly signal: AbortSignal;
+  readonly target: VoiceTarget;
   valid(): boolean;
   capture(): Promise<Buffer[]|undefined>;
-  skip(): boolean;
   close(): void;
 }
 export class MusicVoice {
   private session?: Session;
   private attempt?: VoiceAttempt;
+  onSpeaker?: (speaker:string,channel:string)=>void;
   constructor(private readonly root: string | undefined) {}
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
@@ -78,6 +76,13 @@ export class MusicVoice {
     s = { channel: channel.id, guild: channel.guild.id, connection, player, queue: [track], ready: false, generation: 0 };
     const current = s;
     this.session = current;
+    if(receive){
+      current.onSpeaking=speaker=>{
+        if(this.session===current&&current.ready&&current.player.state.status===AudioPlayerStatus.Playing)
+          this.onSpeaker?.(speaker,current.channel);
+      };
+      connection.receiver.speaking.on("start",current.onSpeaking);
+    }
     player.on("error", () => log("warn", "music_player_error"));
     player.on(AudioPlayerStatus.Idle, () => {
       if (this.session !== current) return;
@@ -107,26 +112,24 @@ export class MusicVoice {
     }
   }
 
-  prepareSkip(channel: VoiceChannel, owner: string, bot: string): VoiceAttempt|"busy"|"unavailable"|"deaf" {
+  prepareSuggestion(speaker:string, eligible:()=>boolean):VoiceAttempt|undefined {
     const s=this.session;
-    if(this.attempt)return "busy";
-    if(!s?.track||s.channel!==channel.id||!s.ready||
-      s.player.state.status!==AudioPlayerStatus.Playing||!privateVoice(channel,owner,bot,true))return "unavailable";
-    if(s.connection.joinConfig.selfDeaf)return "deaf";
+    if(this.attempt||!s?.track||!s.ready||s.connection.joinConfig.selfDeaf||
+      s.player.state.status!==AudioPlayerStatus.Playing||!eligible())return;
     const generation=s.generation, controller=new AbortController();
     let started=false;
-    const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&this.session===s&&
-      s.generation===generation&&!!s.track&&s.ready&&s.connection.state.status===VoiceConnectionStatus.Ready&&
-      s.player.state.status===AudioPlayerStatus.Playing&&privateVoice(channel,owner,bot,true);
+    const stillCurrent=()=>this.session===s&&s.generation===generation&&!!s.track&&s.ready&&
+      s.connection.state.status===VoiceConnectionStatus.Ready&&s.player.state.status===AudioPlayerStatus.Playing&&eligible();
+    const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&stillCurrent();
     const attempt:VoiceAttempt={
-      generation,signal:controller.signal,valid,
+      signal:controller.signal,valid,
+      target:{valid:stillCurrent,skip:()=>stillCurrent()&&this.skip()},
       capture:async()=>{
         if(started||!valid())return;
         started=true;
-        const stream=s.connection.receiver.subscribe(owner,{end:{behavior:EndBehaviorType.AfterSilence,duration:450}});
+        const stream=s.connection.receiver.subscribe(speaker,{end:{behavior:EndBehaviorType.AfterSilence,duration:450}});
         return await captureOpus(stream,valid,controller.signal);
       },
-      skip:()=>valid()&&this.skip(),
       close:()=>{if(this.attempt===attempt)this.attempt=undefined;controller.abort();}
     };
     this.attempt=attempt;
@@ -154,6 +157,7 @@ export class MusicVoice {
     const s = this.session;
     if (!s) return false;
     this.session = undefined;
+    if(s.onSpeaking)s.connection.receiver.speaking.off("start",s.onSpeaking);
     if (s.idle) clearTimeout(s.idle);
     this.clearTrack(s);
     s.player.stop(true);
