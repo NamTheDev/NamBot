@@ -301,7 +301,7 @@ client.on(Events.InteractionCreate, async i=>{
       command = "music " + (group ? group + " " : "") + i.options.getSubcommand();
       log("info", "command_started", {command});
       const result = await music.run(i, musicScope, voiceControl, musicGuard);
-      await deliverMusicReply(i, guild, result);
+      await deliverMusicReply(i, result);
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
