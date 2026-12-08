@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { ChannelType, MessageFlags, PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { MusicDashboard, type MusicDashboardActions, type MusicDashboardRequest } from "../../src/music-dashboard";
@@ -44,7 +44,7 @@ const resultId = (payload: TestReply | undefined) => {
 };
 
 function setup() {
-  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyVoice=false, findCount=0, now=0;
+  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyVoice=false, findCount=0;
   const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
   const reasons: MusicDashboardActions = {
     mayOpen: () => allows,
@@ -53,9 +53,9 @@ function setup() {
     find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
     run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: request.action !== "voice-control" }; },
   };
-  const ui = new MusicDashboard("music-guild", reasons, () => now);
-  const open = async () => {
-    const view = mock();
+  const ui = new MusicDashboard("music-guild", reasons);
+  const open = async (options: Parameters<typeof mock>[0] = {}) => {
+    const view = mock(options);
     await ui.show(view.interaction as unknown as ChatInputCommandInteraction);
     return view;
   };
@@ -64,7 +64,7 @@ function setup() {
     return event.seen;
   };
   return { open, hit, calls, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
-    expire: () => { now += 300_001; }, deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, voiceOnly: () => { onlyVoice = true; } };
+    deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, voiceOnly: () => { onlyVoice = true; } };
 }
 
 test("panel is private, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
@@ -75,12 +75,29 @@ test("panel is private, includes all requested controls, and binds the original 
     expect(panelId(payload,name)).toEndWith(":" + name);
   const customId = panelId(payload, "queue");
   for (const extra of [{actor:TARGET},{guild:"other-guild"},{channel:"other-chat"},{source:"other-message"}]) {
-    expect((await f.hit(mock({kind:"button",customId,...extra})))[0]?.payload?.content).toContain("expired");
+    expect((await f.hit(mock({kind:"button",customId,...extra})))[0]?.payload?.content).toContain("unavailable");
   }
   expect(f.calls).toHaveLength(0);
-  f.expire();
-  expect((await f.hit(mock({kind:"button",customId})))[0]?.payload?.flags).toBe(MessageFlags.Ephemeral);
-  expect(f.calls).toHaveLength(0);
+  const future = spyOn(Date,"now").mockReturnValue(Date.now() + 30 * 60_000);
+  try {
+    expect((await f.hit(mock({kind:"button",customId}))).map(event=>event.kind)).toEqual(["defer","send","delete"]);
+    expect(f.calls).toHaveLength(1);
+  } finally { future.mockRestore(); }
+});
+
+test("opening one user's new panel invalidates only their old panel and its dialog", async () => {
+  const f=setup(), first=await f.open(), initial=first.seen[0]?.payload;
+  const other=await f.open({actor:TARGET,responseId:"other-panel"});
+  const otherId=panelId(other.seen[0]?.payload,"queue");
+  const modal=(await f.hit(mock({kind:"button",customId:panelId(initial,"play")})))[0]?.modal?.custom_id;
+  expect(modal).toBeDefined();
+  const latest=await f.open({responseId:"latest-panel"});
+  const oldId=panelId(initial,"queue"), latestId=panelId(latest.seen[0]?.payload,"queue");
+  expect((await f.hit(mock({kind:"button",customId:oldId})))[0]?.kind).toBe("reply");
+  expect((await f.hit(mock({kind:"modal",customId:modal})))[0]?.kind).toBe("reply");
+  expect((await f.hit(mock({kind:"button",customId:otherId,actor:TARGET,source:"other-panel"}))).map(x=>x.kind)).toEqual(["defer","send","delete"]);
+  expect((await f.hit(mock({kind:"button",customId:latestId,source:"latest-panel"}))).map(x=>x.kind)).toEqual(["defer","send","delete"]);
+  expect(f.calls).toHaveLength(2);
 });
 
 test("rechecks authorization and playback guard after acknowledgement and refuses a stale transfer or stop", async () => {
@@ -89,7 +106,7 @@ test("rechecks authorization and playback guard after acknowledgement and refuse
   const reply=await f.hit(mock({kind:"button",customId:stop,afterDefer:f.change}));
   expect(reply.map(event=>event.kind)).toEqual(["defer","edit"]);
   expect(reply[1]?.payload?.content).toContain("changed");
-  expect((await f.hit(mock({kind:"user",customId:transfer,values:[TARGET]})))[0]?.payload?.content).toContain("expired");
+  expect((await f.hit(mock({kind:"user",customId:transfer,values:[TARGET]})))[0]?.payload?.content).toContain("unavailable");
   expect(f.calls).toHaveLength(0);
   const current=await f.open(), currentTransfer=panelId(current.seen[0]?.payload,"transfer-host");
   expect((await f.hit(mock({kind:"user",customId:currentTransfer,values:[TARGET, ACTOR]})))[0]?.kind).toBe("reply");
