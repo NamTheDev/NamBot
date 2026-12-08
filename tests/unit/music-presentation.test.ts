@@ -68,9 +68,13 @@ test("maximum-length descriptions preserve complete track IDs within Discord's l
 });
 
 test("a single Search match displays available tags as separate labeled lines", async () => {
-  const result = await musicPresentation("search", [base]);
-  expect(result.embeds[0]!.description).toContain(["**Artist:** Fixture artist","**Album:** Fixture album",
-    "**Duration:** 3:05","**Year:** 2023","**Disc:** 2","**Track:** 4"].join("\n"));
+  const result = await musicPresentation("search", [{...base,albumArtist:"Album artist",genre:"Genre",
+    composer:"Composer",releaseDate:"2023-10-14",recordedDate:"2023-02-12",originalReleaseDate:"2023-07"}]);
+  expect(result.embeds[0]).toMatchObject({title:"Fixture track",author:{name:"Search result"},
+    footer:{text:"Track ID: aabbcc112233"}});
+  expect(result.embeds[0]!.description).toContain(["**Artist:** Fixture artist","**Album:** Fixture album","**Album artist:** Album artist",
+    "**Duration:** 3:05","**Released:** 2023-10-14","**Original release:** 2023-07","**Recorded:** 2023-02-12",
+    "**Disc:** 2","**Track:** 4","**Genre:** Genre","**Composer:** Composer"].join("\n"));
   const missing = await musicPresentation("search", [{...base, year: undefined, disc: undefined, trackNumber: undefined}]);
   expect(missing.embeds[0]!.description).not.toContain("**Year:**");
   expect(missing.embeds[0]!.description).not.toContain("**Disc:**");

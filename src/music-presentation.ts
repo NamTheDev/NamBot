@@ -48,17 +48,28 @@ function compact(track: Track): string {
   return [display(track.artist, 120), display(track.album, 120), minutes(track.durationSeconds)].filter(Boolean).join(" · ");
 }
 type Detail = [label: string, value: string];
-function releaseDetails(track: Track): Detail[] {
-  return [["Year", numeric(track.year, 1000, 9999)],
-    ["Disc", numeric(track.disc, 1, 999)], ["Track", numeric(track.trackNumber, 1, 999)]];
+function releaseDetails(track: Track, full = false): Detail[] {
+  const released = display(track.releaseDate, 10), tagged = display(track.taggedDate, 10);
+  const recorded = display(track.recordedDate, 10), original = display(track.originalReleaseDate, 10);
+  const main: Detail[] = released ? [["Released", released]]
+    : tagged.length > 4 ? [["Tagged date", tagged]] : [["Year", numeric(track.year, 1000, 9999)]];
+  if (full) {
+    if (released && tagged.length > 4 && tagged !== released && tagged !== recorded && tagged !== original) main.push(["Tagged date", tagged]);
+    if (original && original !== released && original !== tagged) main.push(["Original release", original]);
+    if (recorded) main.push(["Recorded", recorded]);
+  }
+  return [...main, ["Disc", numeric(track.disc, 1, 999)], ["Track", numeric(track.trackNumber, 1, 999)]];
 }
 function formatDetails(rows: readonly Detail[], separator: string): string {
   return rows.filter(([, value]) => value).map(([label, value]) => "**" + label + ":** " + value).join(separator);
 }
 function metadata(track: Track, position?: number): string {
+  const artist = display(track.artist, 135), albumArtist = display(track.albumArtist, 135);
   return formatDetails([
-    ["Artist", display(track.artist, 135)], ["Album", display(track.album, 135)],
-    ["Duration", minutes(track.durationSeconds)], ...releaseDetails(track),
+    ["Artist", artist], ["Album", display(track.album, 135)],
+    ["Album artist", albumArtist === artist ? "" : albumArtist],
+    ["Duration", minutes(track.durationSeconds)], ...releaseDetails(track, true),
+    ["Genre", display(track.genre, 135)], ["Composer", display(track.composer, 135)],
     ["Queue position", numeric(position, 1, 25)],
   ], "\n");
 }
@@ -136,11 +147,11 @@ async function readAlbumCover(root: string, track: Track): Promise<Buffer | unde
 
 export async function musicPresentation(action: Action, tracks: readonly Track[], options: PresentationOptions = {}): Promise<MusicPresentation> {
   const color = COLORS[action], first = tracks[0];
-  if ((action === "playing" || action === "queued") && first) {
+  if (first && (action === "playing" || action === "queued" || (action === "search" && tracks.length === 1))) {
     const description = metadata(first, action === "queued" ? options.position : undefined);
     const id = opaqueId(first);
     return presentCover({
-      author: { name: action === "playing" ? "Now playing" : "Added to queue" },
+      author: { name: action === "search" ? "Search result" : action === "playing" ? "Now playing" : "Added to queue" },
       title: title(first), color,
       ...(description ? { description } : {}),
       ...(id ? { footer: { text: "Track ID: " + id } } : {}),
@@ -159,9 +170,8 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     }
     for (const [index, track] of tracks.slice(0, MAX_RESULTS).entries()) {
       const id = search ? opaqueId(track) : "";
-      const single = search && total === 1;
-      const detail = single ? metadata(track) : compact(track);
-      const release = search && !single ? formatDetails(releaseDetails(track), " · ") : "";
+      const detail = compact(track);
+      const release = search ? formatDetails(releaseDetails(track), " · ") : "";
       blocks.push(["**" + (index + 1) + ". " + title(track) + "**", detail, release,
         id ? "Track ID: `" + id + "`" : ""].filter(Boolean).join("\n"));
     }
