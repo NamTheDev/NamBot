@@ -3,18 +3,18 @@ import {createHmac} from "node:crypto";
 import {MessageFlags} from "discord.js";
 import {keepCodeCommand,keepCodeText,replyKeepCode,issueKeepCode} from "./keep-code";
 
-const access={guildId:"guild",ownerId:"owner",friendId:"friend",file:"/local/key"};
+const access={guildId:"guild",ownerId:"owner",file:"/local/key"};
 const key="a".repeat(64);
 const pattern=/kc_[A-Za-z0-9_-]{43}/;
 
-test("only the two approved users in the configured guild can issue codes",async()=>{
+test("only the exact owner in the configured guild can issue codes",async()=>{
   let reads=0;
   const read=async(path:string)=>{expect(path).toBe(access.file);reads++;return key+"\n";};
-  const issued = await Promise.all(["owner","friend"].map(userId=>keepCodeText({guildId:"guild",userId},access,read)));
+  const issued = await Promise.all([1,2].map(()=>keepCodeText({guildId:"guild",userId:"owner"},access,read)));
   expect(issued[0]?.match(pattern)?.[0]).toBeDefined();
   expect(issued[1]?.match(pattern)?.[0]).toBeDefined();
   expect(issued[0]?.match(pattern)?.[0]).not.toBe(issued[1]?.match(pattern)?.[0]);
-  for(const context of [{guildId:"guild",userId:"stranger"},{guildId:"wrong",userId:"owner"},{guildId:null,userId:"friend"}]){
+  for(const context of [{guildId:"guild",userId:"friend"},{guildId:"guild",userId:"stranger"},{guildId:"wrong",userId:"owner"},{guildId:null,userId:"friend"}]){
     expect(await keepCodeText(context,access,read)).toBe("Not authorized.");
   }
   expect(await keepCodeText({guildId:"guild",userId:"owner"},null,read)).toBe("Not authorized.");
@@ -37,7 +37,7 @@ test("malformed or missing files never leak content",async()=>{
 });
 test("reply is ephemeral with mentions disabled and no Reveal",async()=>{
   let sent: unknown;
-  const interaction={guildId:"guild",user:{id:"friend"},reply:async(value:unknown)=>{sent=value;}};
+  const interaction={guildId:"guild",user:{id:"owner"},reply:async(value:unknown)=>{sent=value;}};
   await replyKeepCode(interaction,access,async()=>key);
   expect(sent).toEqual({content:expect.stringMatching(pattern),flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
   expect(keepCodeCommand.toJSON().name).toBe("keep-code");
