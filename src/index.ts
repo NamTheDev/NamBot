@@ -10,6 +10,7 @@ import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code
 import { RevealStore } from "./reveal";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
+import { TicTacToeCommands, isTicTacToeButton, ticTacToeCommand } from "./tictactoe-command";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
@@ -19,6 +20,7 @@ const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSignin
 const keepAccess: KeepCodeAccess | null = keepSigningKeyFile ? {guildId:guild,ownerId:owner,file:keepSigningKeyFile} : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
+const ticTacToe = new TicTacToeCommands();
 const firefoxPath=firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH);
 const funnel = createFunnelControl();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
@@ -93,6 +95,8 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
+    try { await target.commands.create(ticTacToeCommand.toJSON()); log("info", "tictactoe_registered"); }
+    catch { log("warn", "tictactoe_registration_failed"); }
     await target.commands.create(guildOwnerCommand.toJSON());
     if (keepAccess) await target.commands.create({...keepCodeCommand.toJSON(),default_member_permissions:"0"});
     for (const [, command] of await target.commands.fetch()) {
@@ -105,7 +109,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.";
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/tictactoe** — Play NamBot or invite another player.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -155,6 +159,17 @@ const cleanup = setInterval(()=>reveals.cleanup(),60000);
 cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
+  if ((i.isButton() && isTicTacToeButton(i.customId)) ||
+      (i.isChatInputCommand() && i.commandName === "tictactoe")) {
+    try {
+      if (i.isButton()) await ticTacToe.move(i);
+      else if (client.user) await ticTacToe.start(i, guild, owner, client.user.id);
+    } catch {
+      log("warn", "tictactoe_interaction_failed");
+      if (!i.replied && !i.deferred) await i.reply(privateReply("The game couldn’t update. Please try again.")).catch(()=>{});
+    }
+    return;
+  }
   if (i.isButton() && isOwnerControl(i.customId)) {
     try { await replyOwnerControl(i,owner,guild,ownerOperations); }
     catch { log("warn","owner_control_reply_failed"); }
