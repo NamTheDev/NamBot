@@ -90,16 +90,19 @@ export class MusicDashboard {
       "transfer-host": this.actions.guard(i, "transfer-host"),
     };
     const id = (name: string) => PREFIX + "panel:" + token + ":" + name;
-    const main = new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons.map(([action, label, style]) =>
-      new ButtonBuilder().setCustomId(id(action)).setLabel(label).setStyle(style).setDisabled(!this.actions.may(i, action))));
-    const voice = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder()
-      .setCustomId(id("voice-control")).setPlaceholder("Voice control").addOptions(...modes)
-      .setDisabled(!this.actions.may(i, "voice-control")));
-    const transfer = new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder()
-      .setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)
-      .setDisabled(!this.actions.may(i, "transfer-host")));
+    const components: (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder> |
+      ActionRowBuilder<UserSelectMenuBuilder>)[] = [];
+    const available = buttons.filter(([action]) => this.actions.may(i, action));
+    if (available.length) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...available.map(([action, label, style]) =>
+      new ButtonBuilder().setCustomId(id(action)).setLabel(label).setStyle(style))));
+    if (this.actions.may(i, "voice-control")) components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder().setCustomId(id("voice-control")).setPlaceholder("Voice control").addOptions(...modes)));
+    if (this.actions.may(i, "transfer-host")) components.push(new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(
+      new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
+    if (!components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
+      flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
     const sent = await i.reply({ content: "**Music dashboard**\nOnly you can use this panel. It expires after 5 minutes.",
-      components: [main, voice, transfer], flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
+      components, flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
     const message = sent.resource?.message ?? await i.fetchReply();
     this.panels.set(token, { token, actor: i.user.id, channel: i.channelId, message: message.id,
       expires: this.now() + SESSION_MS, busy: false, guards });

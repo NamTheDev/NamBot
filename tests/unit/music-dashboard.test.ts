@@ -41,11 +41,11 @@ const resultId = (payload: TestReply | undefined) => {
 };
 
 function setup() {
-  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, findCount=0, now=0;
+  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyVoice=false, findCount=0, now=0;
   const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
   const reasons: MusicDashboardActions = {
     mayOpen: () => allows,
-    may: (_i, action) => allows && (action !== "play" || canPlay),
+    may: (_i, action) => allows && (!onlyVoice || action === "voice-control") && (action !== "play" || canPlay),
     guard: () => stamp,
     find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
     run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: true }; },
@@ -61,7 +61,7 @@ function setup() {
     return event.seen;
   };
   return { open, hit, calls, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
-    expire: () => { now += 300_001; }, deny: () => { allows = false; }, denyPlay: () => { canPlay = false; } };
+    expire: () => { now += 300_001; }, deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, voiceOnly: () => { onlyVoice = true; } };
 }
 
 test("panel is private, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
@@ -131,4 +131,13 @@ test("a search-only actor cannot use its results to play, and voice mode accepts
   expect((await f.hit(mock({kind:"string",customId:voice,values:["self-deafen-all"]})))[0]?.kind).toBe("reply");
   await f.hit(mock({kind:"string",customId:voice,values:["opt-out"]}));
   expect(f.calls.map(c=>c.request)).toEqual([{action:"voice-control",mode:"opt-out"}]);
+});
+
+test("a host limited to voice preferences sees no owner control rows", async () => {
+  const f = setup();
+  f.voiceOnly();
+  const view = await f.open(), payload=view.seen[0]?.payload;
+  expect(payload?.components).toHaveLength(1);
+  expect(panelId(payload,"voice-control")).toEndWith(":voice-control");
+  expect(payload?.flags).toBe(MessageFlags.Ephemeral);
 });
