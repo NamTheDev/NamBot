@@ -135,7 +135,7 @@ export class MusicDashboard {
       }
       const expected = guarded(request.action) ? panel.guards[request.action] : undefined;
       const result = await this.actions.run(i, request, expected);
-      await deliverMusicReply(i, this.guild, result);
+      await deliverMusicReply(i, result);
     } finally { panel.busy = false; }
   }
 

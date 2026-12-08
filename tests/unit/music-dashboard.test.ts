@@ -80,7 +80,7 @@ test("panel is private, includes all requested controls, and binds the original 
   expect(f.calls).toHaveLength(0);
   const future = spyOn(Date,"now").mockReturnValue(Date.now() + 30 * 60_000);
   try {
-    expect((await f.hit(mock({kind:"button",customId}))).map(event=>event.kind)).toEqual(["defer","send","delete"]);
+    expect((await f.hit(mock({kind:"button",customId}))).map(event=>event.kind)).toEqual(["defer","edit"]);
     expect(f.calls).toHaveLength(1);
   } finally { future.mockRestore(); }
 });
@@ -95,8 +95,8 @@ test("opening one user's new panel invalidates only their old panel and its dial
   const oldId=panelId(initial,"queue"), latestId=panelId(latest.seen[0]?.payload,"queue");
   expect((await f.hit(mock({kind:"button",customId:oldId})))[0]?.kind).toBe("reply");
   expect((await f.hit(mock({kind:"modal",customId:modal})))[0]?.kind).toBe("reply");
-  expect((await f.hit(mock({kind:"button",customId:otherId,actor:TARGET,source:"other-panel"}))).map(x=>x.kind)).toEqual(["defer","send","delete"]);
-  expect((await f.hit(mock({kind:"button",customId:latestId,source:"latest-panel"}))).map(x=>x.kind)).toEqual(["defer","send","delete"]);
+  expect((await f.hit(mock({kind:"button",customId:otherId,actor:TARGET,source:"other-panel"}))).map(x=>x.kind)).toEqual(["defer","edit"]);
+  expect((await f.hit(mock({kind:"button",customId:latestId,source:"latest-panel"}))).map(x=>x.kind)).toEqual(["defer","edit"]);
   expect(f.calls).toHaveLength(2);
 });
 
@@ -132,7 +132,7 @@ test("Play/Search offer safe result slots and never accept track IDs that were n
     expect((await f.hit(mock({kind:"string",customId:select,source:"wrong-result",values:["0"]})))[0]?.kind).toBe("reply");
     expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:[TRACK]})))[0]?.kind).toBe("reply");
     const chosen=await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]}));
-    expect(chosen.map(event => event.kind)).toEqual(["defer", "send", "delete"]);
+    expect(chosen.map(event => event.kind)).toEqual(["defer", "edit"]);
     expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]})))[0]?.kind).toBe("reply");
   }
   expect(f.finds()).toBe(2);
