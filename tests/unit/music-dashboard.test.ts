@@ -5,7 +5,7 @@ import { MusicDashboard, type MusicDashboardActions, type MusicDashboardRequest 
 
 type TestKind = "slash" | "button" | "modal" | "string" | "user";
 type TestReply = { content: string; flags?: number; components?: readonly { toJSON(): unknown }[] };
-type TestEvent = { kind: string; payload?: TestReply; modal?: { custom_id: string } };
+type TestEvent = { kind: string; payload?: TestReply; modal?: { custom_id: string; components?: unknown[] } };
 const ACTOR = "100000000000000001", TARGET = "100000000000000002";
 const TRACK = "1827364aac12";
 function mock(options: {
@@ -26,7 +26,7 @@ function mock(options: {
     deferReply: async (payload: TestReply) => { seen.push({ kind: "defer", payload }); afterDefer?.(); },
     editReply: async (payload: TestReply) => { seen.push({ kind: "edit", payload }); return { id: responseId }; },
     followUp: async (payload: TestReply) => { seen.push({ kind: "followup", payload }); },
-    showModal: async (modal: { toJSON(): { custom_id: string } }) => { seen.push({ kind: "modal", modal: modal.toJSON() }); },
+    showModal: async (modal: { toJSON(): { custom_id: string; components?: unknown[] } }) => { seen.push({ kind: "modal", modal: modal.toJSON() }); },
   };
   return { interaction, seen };
 }
@@ -101,8 +101,10 @@ test("rechecks authorization and playback guard after acknowledgement and refuse
 test("Play/Search offer safe result slots and never accept track IDs that were not offered", async () => {
   const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
   for (const action of ["play","search"]) {
-    const modal=(await f.hit(mock({kind:"button",customId:panelId(payload,action)})))[0]?.modal?.custom_id;
+    const shown=(await f.hit(mock({kind:"button",customId:panelId(payload,action)})))[0]?.modal;
+    const modal=shown?.custom_id;
     expect(modal).toBeDefined();
+    expect(shown?.components?.[0]).toMatchObject({ type: 18, component: { type: 4, custom_id: "track-query" } });
     const other=await f.hit(mock({kind:"modal",customId:modal!,actor:TARGET}));
     expect(other[0]?.kind).toBe("reply");
     const query=await f.hit(mock({kind:"modal",customId:modal!,responseId:"result"}));

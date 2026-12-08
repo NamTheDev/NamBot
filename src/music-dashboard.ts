@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, escapeMarkdown, MessageFlags, ModalBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, escapeMarkdown, LabelBuilder, MessageFlags, ModalBuilder,
   StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
 } from "discord.js";
 import type {
@@ -134,10 +134,10 @@ export class MusicDashboard {
     if (this.panels.get(panel.token) !== panel) return this.deny(i);
     const token = secret();
     this.tickets.set(token, { kind: "query", panel, message: panel.message, action });
-    const field = new TextInputBuilder().setCustomId(QUERY).setLabel("Song title, artist, or album")
+    const field = new TextInputBuilder().setCustomId(QUERY)
       .setStyle(TextInputStyle.Short).setMinLength(1).setMaxLength(120).setRequired(true);
     const modal = new ModalBuilder().setTitle(action === "play" ? "Find a track to play" : "Search music")
-      .setCustomId(PREFIX + "query:" + token).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(field));
+      .setCustomId(PREFIX + "query:" + token).addLabelComponents(new LabelBuilder().setLabel("Song title, artist, or album").setTextInputComponent(field));
     try { await i.showModal(modal); } catch (error) { this.tickets.delete(token); throw error; }
   }
 
