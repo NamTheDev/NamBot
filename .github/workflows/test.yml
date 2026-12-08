@@ -14,3 +14,13 @@ jobs:
       - run: bun audit
       - run: bun run check
       - run: bun run test
+      - name: Verify Bend rule and generated runtime
+        shell: bash
+        run: |
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          url="https://github.com/bendlang/bend/releases/download/v2.0.39/bend-2.0.39-linux-x64.tar.gz"
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --max-time 70 "$url" -o "$scratch/bend.tar.gz"
+          printf '%s  %s\n' '6cf462fd8f70b094a4950ebb709a9c4ffd8f1d1189d9cedf1fd63cd5d041c7ab' "$scratch/bend.tar.gz" | sha256sum --check
+          tar -xzf "$scratch/bend.tar.gz" -C "$scratch" --no-same-owner --no-same-permissions --warning=no-unknown-keyword
+          BEND_BIN="$scratch/bend/bin/bend" bun run check:bend
