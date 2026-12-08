@@ -1,3 +1,4 @@
+import { Policy, bit } from "./policy/decisions";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -41,11 +42,14 @@ export class MusicVoice {
   async enqueue(channel: VoiceChannel, track: Track): Promise<"started" | "queued" | "full" | "other-channel" | "unavailable"> {
     if (!this.root) return "unavailable";
     let s = this.session;
-    if (s && s.channel !== channel.id) return "other-channel";
-    if (s && s.queue.length >= MAX_QUEUE) return "full";
+    const action=Policy.voice_enqueue(bit(!!s && s.channel!==channel.id),
+      bit(!!s && s.queue.length>=MAX_QUEUE),bit(!!s && (!s.ready || !!s.track))).$;
+    if (action==="OtherChannel") return "other-channel";
+    if (action==="VoiceFull") return "full";
+    if (action!=="StartPlayback" && action!=="Enqueue") return "unavailable";
     if (s) {
       s.queue.push(track);
-      if (!s.ready || s.track) return "queued";
+      if (action==="Enqueue") return "queued";
       return await this.advance(s) ? "started" : "unavailable";
     }
 

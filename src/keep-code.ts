@@ -1,3 +1,4 @@
+import { Policy, actor, bit, permits } from "./policy/decisions";
 import { createHmac, randomBytes } from "node:crypto";
 import { MessageFlags, SlashCommandBuilder, type InteractionReplyOptions } from "discord.js";
 
@@ -27,8 +28,8 @@ export async function keepCodeText(
   access: KeepCodeAccess | null,
   read = (path: string) => Bun.file(path).text(),
 ): Promise<string> {
-  if (!access || context.guildId !== access.guildId ||
-      context.userId !== access.ownerId) {
+  if (!access || !permits(Policy.ordinary(actor(context.userId===access.ownerId),
+      bit(context.guildId===access.guildId),bit(false)))) {
     return "Not authorized.";
   }
   try {

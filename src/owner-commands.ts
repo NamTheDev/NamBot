@@ -1,3 +1,4 @@
+import { Policy, actor, bit, permits, type Scope } from "./policy/decisions";
 import {ActionRowBuilder,ApplicationIntegrationType,ButtonBuilder,ButtonStyle,InteractionContextType,MessageFlags,SlashCommandBuilder,type InteractionReplyOptions} from "discord.js";
 
 const formerControls = new Set(["host-status","mc","firefox","funnel","update-system","update-server"]);
@@ -26,13 +27,17 @@ interface AccessContext {
 type MenuContext = AccessContext & {commandGuildId:string|null};
 
 export function ownerAccess(i:AccessContext,owner:string,guild:string) {
-  if(i.user.id!==owner) return false;
-  if(i.context===InteractionContextType.Guild) {
-    return i.guildId===guild && i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===guild;
-  }
-  return i.guildId===null &&
-    (i.context===InteractionContextType.BotDM || i.context===InteractionContextType.PrivateChannel) &&
-    i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall]===owner;
+  const scope: Scope = {$:i.context===InteractionContextType.Guild && i.guildId===guild ? "HomeGuild" :
+    i.guildId===null && (i.context===InteractionContextType.BotDM || i.context===InteractionContextType.PrivateChannel)
+      ? "Private" : "Elsewhere"};
+  return permits(Policy.owner_control(actor(i.user.id===owner),scope,
+    bit(i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===guild),
+    bit(i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall]===owner)));
+}
+
+export function guildCommandAccess(i:MenuContext,owner:string,guild:string) {
+  return permits(Policy.guild_command(bit(i.guildId===guild), bit(i.commandGuildId===guild),
+    bit(ownerAccess(i,owner,guild))));
 }
 
 export const privateReply=(content:string)=>({content,flags:MessageFlags.Ephemeral as const,allowedMentions:{parse:[] as []}});
@@ -61,9 +66,12 @@ export async function replyOwnerMenu(i:MenuContext&Pick<OperationInteraction,"re
 export function privateOperation(run:()=>Promise<string>,wait:()=>number=()=>0) {
   let busy=false;
   return async (i:OperationInteraction)=>{
-    if(busy){await i.reply(privateReply("This operation is already in progress."));return;}
-    const retry=wait();
-    if(retry>0){await i.reply(privateReply("Please wait "+Math.ceil(retry/1000)+" seconds before trying again."));return;}
+    // Do not consume a cooldown while an operation is already in flight.
+    const retry=busy?0:wait();
+    const decision=Policy.owner_operation(bit(busy),bit(retry>0)).$;
+    if(decision==="Busy"){await i.reply(privateReply("This operation is already in progress."));return;}
+    if(decision==="Throttle"){await i.reply(privateReply("Please wait "+Math.ceil(retry/1000)+" seconds before trying again."));return;}
+    if(decision!=="Proceed"){await i.reply(privateReply("Control unavailable."));return;}
     busy=true;
     try {
       await i.deferReply({flags:MessageFlags.Ephemeral});

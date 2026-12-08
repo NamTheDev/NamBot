@@ -1,3 +1,4 @@
+import { Policy, bit, permits } from "./policy/decisions";
 import { createHash } from "node:crypto";
 
 const names = {
@@ -37,10 +38,13 @@ function formatUptime(seconds: number): string {
 
 export function makeMaintenanceNotice(args: string[], uptimeSeconds: number): Notice {
   const [service, outcome, operation, reason] = args;
-  if (args.length < 3 || args.length > 4 || !service || !outcome || !operation ||
-      !Object.hasOwn(names, service) || !Object.hasOwn(outcomes, outcome) ||
-      (args.length === 4 && (outcome !== "failed" || !reason || !Object.hasOwn(reasons, reason))) ||
-      !/^[a-z0-9][a-z0-9-]{0,79}$/.test(operation)) {
+  const allowed=permits(Policy.report_input(
+    bit(!!service && Object.hasOwn(names,service)),
+    bit(!!outcome && Object.hasOwn(outcomes,outcome)),
+    bit(!!operation && /^[a-z0-9][a-z0-9-]{0,79}$/.test(operation)),
+    bit(args.length===3 || (args.length===4 && outcome==="failed" && !!reason && Object.hasOwn(reasons,reason))),
+  ));
+  if (!allowed) {
     throw new Error("Use a listed service and outcome, and a unique lowercase operation ID.");
   }
   return {
@@ -66,7 +70,7 @@ export async function deliverMaintenanceNotice(
 ): Promise<string> {
   if (!snowflake.test(guildId) || !snowflake.test(channelId)) throw Error("Invalid maintenance destination.");
   const channel = await fetchChannel(channelId);
-  if (channel?.id !== channelId || channel.guild_id !== guildId || channel.type !== 0) {
+  if (!permits(Policy.destination(bit(channel?.id===channelId),bit(channel?.guild_id===guildId),bit(channel?.type===0)))) {
     throw Error("Maintenance destination is not the configured guild text channel.");
   }
   const sent = await post(channelId, notice);

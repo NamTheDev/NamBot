@@ -1,5 +1,5 @@
-import { guildOwnerCommand, isFormerOwnerCommand, isOwnerControl, ownerAccess, privateOperation, privateOwnerCommand, privateReply, replyOwnerControl, replyOwnerMenu, staleGlobalCommands, type OperationInteraction, type Operations } from "./owner-commands";
-import { createFunnelControl } from "./funnel-command";
+import { guildOwnerCommand, isFormerOwnerCommand, isOwnerControl, guildCommandAccess, privateOperation, privateOwnerCommand, privateReply, replyOwnerControl, replyOwnerMenu, staleGlobalCommands, type OperationInteraction, type Operations } from "./owner-commands";
+import { createFunnelList } from "./funnel-command";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
@@ -27,7 +27,7 @@ const autoresponses = await AutoResponses.open(fileURLToPath(new URL("../state/a
   return null;
 });
 const firefoxPath=firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH);
-const funnel = createFunnelControl();
+const listFunnel = createFunnelList();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const commands = [
   new SlashCommandBuilder().setName("status").setDescription("Check Minecraft or NamBot status")
@@ -157,7 +157,7 @@ async function updateFromOwner(i:OperationInteraction) {
 const ownerOperations: Operations={
   host:privateOperation(combinedStatus,()=>cooldowns.take("status")),
   mc:privateOperation(toggleMinecraft,()=>cooldowns.take("mc")),
-  "funnel-list":privateOperation(()=>funnel("list")),
+  "funnel-list":privateOperation(listFunnel),
   ...(firefoxPath?{firefox:privateOperation(()=>togglePrivateFirefox(firefoxPath),()=>cooldowns.take("firefox"))}:{}),
   ...(updateChannelId?{update:updateFromOwner}:{}),
 };
@@ -168,7 +168,7 @@ cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
   if (i.isChatInputCommand() && i.commandName === "autoresponse") {
-    if (i.commandGuildId !== guild || i.guildId !== guild || !ownerAccess(i,owner,guild)) {
+    if (!guildCommandAccess(i,owner,guild)) {
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
     }
@@ -192,7 +192,7 @@ client.on(Events.InteractionCreate, async i=>{
     return;
   }
   if (i.isChatInputCommand() && i.commandName === "keep-code") {
-    if (i.commandGuildId!==guild || i.guildId!==guild || !ownerAccess(i,owner,guild)) {
+    if (!guildCommandAccess(i,owner,guild)) {
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
     }

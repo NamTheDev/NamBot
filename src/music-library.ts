@@ -1,3 +1,4 @@
+import { Policy, bit } from "./policy/decisions";
 import { createHash } from "node:crypto";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
@@ -54,11 +55,13 @@ export function findTracks(tracks: readonly Track[], query: string): Track[] {
   const byId = tracks.find(track => track.id === term);
   if (byId) return [byId];
   const words = term.split(/\s+/);
-  const matched = tracks.map(track => {
+  const matched: {track: Track; score: number}[] = [];
+  for (const track of tracks) {
     const label = normalized(track.label);
+    if (!words.every(word=>label.includes(word))) continue;
     const title = label.split(" / ").at(-1);
-    return { track, score: title === term ? 3 : title?.includes(term) ? 2 : label.includes(term) ? 1 : 0, match: words.every(word => label.includes(word)) };
-  }).filter(item => item.match);
+    matched.push({track, score:Policy.music_score(bit(title===term),bit(title?.includes(term)??false),bit(label.includes(term)))});
+  }
   return matched.sort((a, b) => b.score - a.score).map(item => item.track);
 }
 

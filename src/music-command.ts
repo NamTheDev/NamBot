@@ -1,3 +1,4 @@
+import { Policy, bit } from "./policy/decisions";
 import { ChannelType, escapeMarkdown, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { MusicLibrary } from "./music-library";
@@ -28,8 +29,10 @@ export class MusicCommands {
   }
 
   async run(i: ChatInputCommandInteraction, allowedGuild: string): Promise<string> {
-    if (!i.inCachedGuild() || i.guildId !== allowedGuild) return "Music is only available in the configured server.";
-    if (!this.library.root) return "The local music library isn’t configured.";
+    const inGuild=i.inCachedGuild();
+    const access=Policy.music_access(bit(inGuild && i.guildId===allowedGuild),bit(!!this.library.root)).$;
+    if (access==="NoLibrary") return "The local music library isn’t configured.";
+    if (access!=="MusicReady" || !inGuild) return "Music is only available in the configured server.";
     const kind = i.options.getSubcommand();
     if (kind === "queue") {
       const cur = this.voice.snapshot();

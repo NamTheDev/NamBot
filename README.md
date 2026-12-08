@@ -49,7 +49,15 @@ TypeScript handles Discord, normalized rule lookup, cooldown clocks and atomic s
 bun run check:bend
 ```
 
-The check validates all seven laws, reproduces the compiled module, and rejects a deliberately broken bot-message guard. Add `--verdict` to the check if the separate Lean kernel is installed.
+The check validates both Bend policy suites, reproduces their compiled modules, and rejects deliberately broken bot-message and owner-access guards.
+
+## Bend policies
+
+- `src/bend/autoresponse/`: eligibility to reply to a message.
+- `src/bend/nambot/`: ordinary and owner authorization, guild-only commands, Reveal, operation gating, cooldown lengths, presence index selection, Minecraft transitions, music selection, and startup and maintenance notice rules.
+- `src/policy/decisions.ts`: typed boundary between TypeScript and generated JavaScript. Discord IDs stay strings. TypeScript extracts and validates facts, owns state and clocks, and executes only its fixed, validated host commands. No Bend or Lean executable is required on a running bot.
+
+Each suite has `Policy.bend`, `LAWS.bend`, `PROOF.bend`, the generated `Policy.mjs`, and its TypeScript declaration. Use Bend 2.0.39 to regenerate the artifact. The automatic CI checks both bundles and their negative mutations. For a second verification pass with the independent BendTT kernel, install exact Lean 4.34.0 and run `bash scripts/check-bend.sh --verdict`, or manually run the **Tests** GitHub workflow. The laws cover the facts passed to the policy, not Discord, JavaScript, or host operations.
 
 ## Development conventions
 
