@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { uptime } from "node:os";
 import { createFunnelControl, funnelCommand } from "./funnel-command";
-import { consumeStartupNotice, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
+import { consumeStartupNotice, formatBootSummary, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
@@ -52,24 +50,7 @@ async function updateChannel() {
   }
   return channel;
 }
-async function bootSummary() {
-  const mins = Math.floor(uptime()/60);
-  const elapsed = mins < 1 ? "under a minute" : mins+" min";
-  const exec = promisify(execFile);
-  const services = [
-    ["Jellyfin","jellyfin"], ["File Browser","filebrowser"], ["Keep","keep-api-1"],
-    ["Vaultwarden","vaultwarden-vaultwarden-1"],
-  ] as const;
-  const states = await Promise.all(services.map(async ([label,name])=>{
-    try {
-      const {stdout} = await exec("/usr/bin/docker",["inspect","--format",
-        "{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}",name],{timeout:5000,maxBuffer:2048});
-      const state = stdout.trim();
-      return label+": "+(["running","running healthy","running starting","running unhealthy","exited","restarting","paused","created","dead"].includes(state) ? state : "unknown");
-    } catch { return label+": unavailable"; }
-  }));
-  return "Server is updated. NamBot is back online. Server uptime: "+elapsed+".\n"+states.join(" · ");
-}
+
 let checkingStartup = false;
 async function checkStartupNotice() {
   if (checkingStartup || !client.isReady() || !updateChannelId) return;
@@ -78,7 +59,7 @@ async function checkStartupNotice() {
     await consumeStartupNotice(async (message,nonce)=>{
       const channel = await updateChannel();
       await channel.send({content:formatSystemOperation(message),nonce,enforceNonce:true,allowedMentions:noticeMentions});
-      await channel.send({content:formatSystemOperation(await bootSummary()),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
+      await channel.send({content:formatSystemOperation(formatBootSummary(uptime())),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
     });
   } catch { log("warn","maintenance_startup_notice_failed"); }
   finally { checkingStartup = false; }
