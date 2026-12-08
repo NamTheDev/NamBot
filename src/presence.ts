@@ -1,16 +1,19 @@
-export const activities = [
-  // 2026 refresh, sourced in docs/status-sources.md.
-  "Meme reset in progress",
+export const activities2026 = [
   "Punch and his plush",
+  "Fruit Love Island",
+  "12 tonnes of KitKat",
+  "Cappy Kid nailed it",
+  "Travolta in a beret",
   "Du bist gut genug",
   "Jimothy the raccoon",
-  "Hop on Google Giggles",
-  "Cappy Kid nailed it",
-  "Wawario & Wawaluigi",
-  "Scientists reveal the hi",
-  "Four iced teas, please",
+  "Black cat clapping",
+  "When you got two apples",
   "Third number unlocked",
-  // Retained classics and existing picks.
+] as const;
+
+export const activities = [
+  ...activities2026,
+  // Legacy entries are not part of the 2026 group.
   "Erm, what the sigma?",
   "Imagine if Ninja got a low taper fade",
   "Brother, ew!",
