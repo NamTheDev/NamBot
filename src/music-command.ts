@@ -163,7 +163,7 @@ export class MusicCommands {
     const first=tracks[0];
     if(!first)return reply("No local tracks matched.");
     const listing=choices(tracks)+(tracks.length>8?"\n+"+(tracks.length-8)+" more. Try a narrower search.":"");
-    if(kind==="search")return present(listing,true,"search",tracks);
+    if(kind==="search")return present(listing,true,"search",tracks,{root:this.library.root});
     if(tracks.length>1)return reply("More than one match. Use a track ID with /music play:\n"+listing);
     const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
     if(channel?.type!==ChannelType.GuildVoice)return reply("Join a regular voice channel first.");
