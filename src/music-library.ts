@@ -10,7 +10,7 @@ export const INPUT_FORMATS: Readonly<Record<string, string>> = {
   ".opus": "ogg", ".wav": "wav", ".aac": "aac",
 };
 
-type Tags = { title?: string; artist?: string; album?: string };
+type Tags = { title?: string; artist?: string; album?: string; durationSeconds?: number; year?: number; disc?: number; trackNumber?: number };
 export type Track = Tags & { id: string; label: string; path: string; format: string };
 
 function within(root: string, target: string) {
@@ -101,21 +101,32 @@ export function findTracks(tracks: readonly Track[], query: string, limit = Infi
   return match;
 }
 
+const TAG_FIELDS = ["title", "artist", "album", "album_artist", "date", "year", "originaldate", "disc", "discnumber", "track", "tracknumber"];
+const tagNumber = (value: string | undefined) => Number(value?.match(/^(\d{1,3})(?:\s*\/\s*\d{1,3})?$/)?.[1]) || undefined;
+
 function parseProbeTags(stdout: string): Tags {
-  const parsed = JSON.parse(stdout) as { format?: { tags?: unknown }; streams?: { tags?: unknown }[] };
+  const parsed = JSON.parse(stdout) as { format?: { tags?: unknown; duration?: unknown }; streams?: { tags?: unknown }[] };
   const fields = new Map<string, string>();
   const sources = [parsed?.format?.tags, ...(Array.isArray(parsed?.streams) ? parsed.streams.map(stream => stream?.tags) : [])];
   for (const source of sources) {
     if (!source || typeof source !== "object") continue;
     for (const [name, raw] of Object.entries(source)) {
       const key = name.toLowerCase();
-      if (!["title", "artist", "album", "album_artist"].includes(key) || fields.has(key)) continue;
+      if (!TAG_FIELDS.includes(key) || fields.has(key)) continue;
       const value = cleanMusicText(raw, 135);
       if (value) fields.set(key, value);
     }
   }
   const title = fields.get("title"), artist = fields.get("artist") ?? fields.get("album_artist"), album = fields.get("album");
-  return { ...(title ? { title } : {}), ...(artist ? { artist } : {}), ...(album ? { album } : {}) };
+  const rawDuration = parsed?.format?.duration;
+  const duration = typeof rawDuration === "string" && /^\d+(?:\.\d+)?$/.test(rawDuration) ? Number(rawDuration) : NaN;
+  const year = Number([fields.get("date"), fields.get("year"), fields.get("originaldate")]
+    .map(value => value?.match(/^([1-9]\d{3})(?:$|[-/.])/)?.[1]).find(Boolean)) || undefined;
+  const disc = tagNumber(fields.get("disc") ?? fields.get("discnumber"));
+  const trackNumber = tagNumber(fields.get("track") ?? fields.get("tracknumber"));
+  return { ...(title ? { title } : {}), ...(artist ? { artist } : {}), ...(album ? { album } : {}),
+    ...(Number.isFinite(duration) && duration > 0 && duration <= 86_400 ? { durationSeconds: duration } : {}),
+    ...(year ? { year } : {}), ...(disc ? { disc } : {}), ...(trackNumber ? { trackNumber } : {}) };
 }
 
 async function readTags(file: string, format: string): Promise<Tags> {
@@ -124,7 +135,7 @@ async function readTags(file: string, format: string): Promise<Tags> {
   try {
     if (await realpath("/proc/self/fd/" + handle.fd) !== file || !(await handle.stat()).isFile()) return {};
     const args = ["-v", "error", "-protocol_whitelist", "fd", "-probesize", "131072", "-analyzeduration", "200000",
-      "-f", format, "-show_entries", "format_tags=title,artist,album,album_artist:stream_tags=title,artist,album,album_artist",
+      "-f", format, "-show_entries", "format=duration:format_tags=" + TAG_FIELDS.join(",") + ":stream_tags=" + TAG_FIELDS.join(","),
       "-of", "json", "-fd", "3", "-i", "fd:"];
     const output = await new Promise<string>(resolve => {
       const child = spawn("ffprobe", args, { stdio: ["ignore", "pipe", "ignore", handle.fd] });
@@ -209,7 +220,7 @@ export class MusicLibrary {
         }
         const tags = await this.probe(file, initial.format);
         const track = { ...initial, ...tags };
-        if (Object.keys(tags).length) {
+        if (tags.title || tags.artist || tags.album) {
           track.label = cleanMusicText([track.artist, track.album, track.title].filter(Boolean).join(" / "), 135) || initial.label;
         }
         tracks[index] = track;
