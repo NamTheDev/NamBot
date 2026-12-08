@@ -86,7 +86,9 @@ The configured owner runs normal music commands in the configured Discord server
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 - `/music transfer-host`: The current host can choose another human in the same voice channel. This transfers only session hosting, never owner privileges. No automatic handoff occurs; playback ends when the current host leaves.
 
-The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
+- `/music dashboard`: Open a private native Discord panel for available music actions. The panel expires after five minutes and belongs to the person who opened it. Existing slash commands remain available. Only the owner can use ordinary playback controls; a transferred host can open their own panel for voice settings and transfer.
+
+The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the current playback host leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
 ### Owner voice controls
