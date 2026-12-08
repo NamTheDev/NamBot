@@ -1,6 +1,6 @@
 import {expect,test} from "bun:test";
 import {createHmac} from "node:crypto";
-import {MessageFlags} from "discord.js";
+import {MessageFlags,type InteractionReplyOptions} from "discord.js";
 import {keepCodeCommand,keepCodeText,replyKeepCode,issueKeepCode} from "./keep-code";
 
 const access={guildId:"guild",ownerId:"owner",file:"/local/key"};
@@ -35,10 +35,25 @@ test("malformed or missing files never leak content",async()=>{
     expect(await keepCodeText(context,access,read)).toBe("Keep’s creation code is unavailable.");
   }
 });
-test("reply is ephemeral with mentions disabled and no Reveal",async()=>{
-  let sent: unknown;
-  const interaction={guildId:"guild",user:{id:"owner"},reply:async(value:unknown)=>{sent=value;}};
+test("reply contains exactly one token-only code fence and stays ephemeral with no mentions or Reveal",async()=>{
+  const replies:InteractionReplyOptions[]=[];
+  const interaction={guildId:"guild",user:{id:"owner"},reply:async(value:InteractionReplyOptions)=>{replies.push(value);}};
   await replyKeepCode(interaction,access,async()=>key);
-  expect(sent).toEqual({content:expect.stringMatching(pattern),flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
+  expect(replies).toHaveLength(1);
+  const reply=replies[0]!;
+  expect(reply).toEqual({content:expect.stringMatching(pattern),flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
+  const content=reply.content!;
+  const code=content.match(pattern)?.[0];
+  if (!code) throw new Error("Expected a generated test code.");
+  expect(content.match(/kc_[A-Za-z0-9_-]{43}/g)).toEqual([code]);
+  expect(content.split("\n")).toEqual([
+    "One-time Keep workspace creation code (expires in 10 minutes):",
+    "",
+    "```",
+    code,
+    "```",
+    "",
+    "Enter it in **Settings → Cloud Sync → Create a workspace** at <https://namthedev.github.io/keep/>.",
+  ]);
   expect(keepCodeCommand.toJSON().name).toBe("keep-code");
 });
