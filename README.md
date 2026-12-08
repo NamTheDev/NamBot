@@ -29,7 +29,7 @@ The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when con
 
 ## Presence
 
-NamBot advertises Online and shows a random quoted line from the local roster in [`src/presence.ts`](src/presence.ts) every 15 seconds. Edit that roster to change the text. It skips the previous line without rebuilding the list and makes no external requests or model calls. Use distinct, short, single-line text; no wiki or other source is required. Discord client display may differ from actual gateway connectivity.
+NamBot advertises Online and shows a random short, original line from the local roster in [`src/presence.ts`](src/presence.ts) every 15 seconds. Edit that roster to change the text. It skips the previous line without rebuilding the list and makes no external requests or model calls. Use distinct, short, single-line text; no external content source is used. Discord client display may differ from actual gateway connectivity.
 
 ## Development conventions
 

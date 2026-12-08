@@ -12,7 +12,7 @@ test("startup and unknown previous text can draw any roster entry",()=>{
   } finally {random.mockRestore();}
 });
 
-test("every next-pick slot maps to a different quote, with no unreachable alternatives",()=>{
+test("every next-pick slot maps to a different line, with no unreachable alternatives",()=>{
   const random=spyOn(Math,"random");
   try {
     for(const [previousIndex,previous] of activities.entries()){
@@ -30,4 +30,11 @@ test("the local roster has at least two distinct, compact, nonempty lines",()=>{
   expect(activities.length).toBeGreaterThanOrEqual(2);
   expect(new Set(activities.map(text=>text.trim().toLowerCase())).size).toBe(activities.length);
   expect(activities.every(text=>text===text.trim()&&text.length>0&&text.length<=64&&!/[\r\n]/.test(text))).toBe(true);
+});
+
+test("retired meme lines are absent from the active roster",()=>{
+  const active=new Set<string>(activities);
+  for(const retired of ["Punch and his plush","Fruit Love Island","Erm, what the sigma?","Emotional damage"]){
+    expect(active.has(retired)).toBe(false);
+  }
 });
