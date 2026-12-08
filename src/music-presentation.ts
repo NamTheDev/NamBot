@@ -44,8 +44,24 @@ function numeric(value: number | undefined, min: number, max: number) {
 function opaqueId(track: Track) {
   return /^[a-f0-9]{12}$/.test(track.id) ? track.id : "";
 }
-function compact(track: Track, separator = " · "): string {
-  return [display(track.artist, 120), display(track.album, 120), minutes(track.durationSeconds)].filter(Boolean).join(separator);
+function compact(track: Track): string {
+  return [display(track.artist, 120), display(track.album, 120), minutes(track.durationSeconds)].filter(Boolean).join(" · ");
+}
+function metadata(track: Track, position?: number): string {
+  const rows = [
+    ["Artist", display(track.artist, 135)], ["Album", display(track.album, 135)],
+    ["Duration", minutes(track.durationSeconds)], ["Year", numeric(track.year, 1000, 9999)],
+    ["Disc", numeric(track.disc, 1, 999)], ["Track", numeric(track.trackNumber, 1, 999)],
+    ["Queue position", numeric(position, 1, 25)],
+  ];
+  return rows.filter(([, value]) => value).map(([label, value]) => "**" + label + ":** " + value).join("\n");
+}
+async function presentCover(embed: APIEmbed, track: Track | undefined, root: string | undefined, topMatch = false): Promise<MusicPresentation> {
+  const cover = root && track ? await albumCover(root, track) : undefined;
+  if (!cover) return { embeds: [embed] };
+  embed.image = { url: "attachment://" + ART_NAME };
+  if (topMatch) embed.description += "\n\n*Cover shown for the top match.*";
+  return { embeds: [embed], files: [new AttachmentBuilder(cover, { name: ART_NAME, description: "Album cover" })] };
 }
 
 async function decodeCover(file: string, input: string, decoder?: string): Promise<Buffer | undefined> {
@@ -105,53 +121,36 @@ async function albumCover(root: string, track: Track): Promise<Buffer | undefine
 }
 
 export async function musicPresentation(action: Action, tracks: readonly Track[], options: PresentationOptions = {}): Promise<MusicPresentation> {
-  const color = COLORS[action];
-  const first = tracks[0];
+  const color = COLORS[action], first = tracks[0];
   if ((action === "playing" || action === "queued") && first) {
-    const fields: NonNullable<APIEmbed["fields"]> = [];
-    const add = (name: string, value: string) => { if (value) fields.push({ name, value, inline: true }); };
-    add("Artist", display(first.artist, 135));
-    add("Album", display(first.album, 135));
-    add("Duration", minutes(first.durationSeconds));
-    add("Year", numeric(first.year, 1000, 9999));
-    add("Disc", numeric(first.disc, 1, 999));
-    add("Track", numeric(first.trackNumber, 1, 999));
-    if (action === "queued") add("Queue position", numeric(options.position, 1, 25));
+    const description = metadata(first, action === "queued" ? options.position : undefined);
     const id = opaqueId(first);
-    const embed: APIEmbed = {
+    return presentCover({
       author: { name: action === "playing" ? "Now playing" : "Added to queue" },
       title: title(first), color,
+      ...(description ? { description } : {}),
       ...(id ? { footer: { text: "Track ID: " + id } } : {}),
-      ...(fields.length ? { fields } : {}),
-    };
-    const cover = options.root ? await albumCover(options.root, first) : undefined;
-    if (!cover) return { embeds: [embed] };
-    embed.thumbnail = { url: "attachment://" + ART_NAME };
-    return { embeds: [embed], files: [new AttachmentBuilder(cover, { name: ART_NAME, description: "Album cover" })] };
+    }, first, options.root);
   }
   if (action === "search" || action === "queue") {
-    const fields: NonNullable<APIEmbed["fields"]> = [];
-    if (action === "queue" && options.current) {
-      const current = options.current;
-      fields.push({ name: "Now playing", value: [title(current), compact(current)].filter(Boolean).join("\n"), inline: false });
+    const search = action === "search", current = options.current, total = tracks.length;
+    const noun = search ? total === 1 ? "match" : "matches" : "queued";
+    const count = total + " " + noun + (total > MAX_RESULTS ? " · showing first " + MAX_RESULTS : "");
+    const blocks: string[] = [];
+    if (search) blocks.push("**" + count + "**\nChoose a result in `/music play`, or use its track ID.");
+    else {
+      if (current) blocks.push(["**Now playing**", title(current), compact(current)].filter(Boolean).join("\n"));
+      if (total) blocks.push("**Up next · " + count + "**");
+      else blocks.push(current ? "Nothing queued." : "Nothing is playing or queued.");
     }
     for (const [index, track] of tracks.slice(0, MAX_RESULTS).entries()) {
-      const id = action === "search" ? opaqueId(track) : "";
-      fields.push({
-        name: (index + 1) + ". " + title(track),
-        value: [compact(track, "\n"), id ? "Track ID: " + "`" + id + "`" : ""].filter(Boolean).join("\n") || "—",
-        inline: true,
-      });
+      const id = search ? opaqueId(track) : "";
+      blocks.push(["**" + (index + 1) + ". " + title(track) + "**", compact(track),
+        id ? "Track ID: `" + id + "`" : ""].filter(Boolean).join("\n"));
     }
-    const total = tracks.length;
-    const noun = action === "queue" ? "queued" : total === 1 ? "match" : "matches";
-    const count = total + " " + noun + (total > MAX_RESULTS ? " · showing first " + MAX_RESULTS : "");
-    return { embeds: [{
-      title: action === "queue" ? "Music queue" : "Music search results", color,
-      description: action === "search" ? count + "\nChoose a result in `/music play`, or use its track ID."
-        : !options.current && !total ? "Nothing is playing or queued." : count,
-      ...(fields.length ? { fields } : {}),
-    }] };
+    const embed: APIEmbed = { title: search ? "Music search results" : "Music queue", color, description: blocks.join("\n\n") };
+    // Decode at most one cover for a search response; the note identifies it in multi-result lists.
+    return search ? presentCover(embed, first, options.root, total > 1) : { embeds: [embed] };
   }
   return { embeds: [] };
 }

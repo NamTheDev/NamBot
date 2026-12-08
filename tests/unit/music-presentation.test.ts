@@ -13,15 +13,13 @@ test("playing and queued embeds include measured metadata and only actual positi
   expect(play.embeds[0]).toMatchObject({
     author: { name: "Now playing" }, title: "Fixture track", footer: { text: "Track ID: aabbcc112233" },
   });
-  expect(play.embeds[0]?.fields?.map(field => [field.name, field.value])).toEqual([
-    ["Artist", "Fixture artist"], ["Album", "Fixture album"], ["Duration", "3:05"],
-    ["Year", "2023"], ["Disc", "2"], ["Track", "4"],
-  ]);
+  expect(play.embeds[0]?.description).toBe(["**Artist:** Fixture artist", "**Album:** Fixture album",
+    "**Duration:** 3:05", "**Year:** 2023", "**Disc:** 2", "**Track:** 4"].join("\n"));
+  expect(play.embeds[0]?.fields).toBeUndefined();
   const queued = await musicPresentation("queued", [base], { position: 3 });
-  expect(queued.embeds[0]?.fields?.at(-1)).toMatchObject({ name: "Queue position", value: "3", inline: true });
-  expect(play.embeds[0]?.fields?.every(field => field.inline === true)).toBe(true);
+  expect(queued.embeds[0]?.description).toContain("**Queue position:** 3");
   const noPosition = await musicPresentation("queued", [base]);
-  expect(noPosition.embeds[0]?.fields?.some(field => field.name === "Queue position")).toBe(false);
+  expect(noPosition.embeds[0]?.description).not.toContain("Queue position");
   expect(play.files).toBeUndefined();
 });
 
@@ -30,15 +28,17 @@ test("search preserves stable IDs without leaking media paths; queue distinguish
   const results = await musicPresentation("search", found);
   expect(results.embeds[0]?.description).toContain("10 matches · showing first 8");
   expect(results.embeds[0]?.description).toContain("/music play");
-  expect(results.embeds[0]?.fields).toHaveLength(8);
-  expect(results.embeds[0]?.fields?.every(field => field.inline === true)).toBe(true);
-  expect(results.embeds[0]?.fields?.[0]?.value).toBe(["Fixture artist", "Fixture album", "3:05", "Track ID: `000000000000`"].join("\n"));
+  expect(results.embeds[0]?.fields).toBeUndefined();
+  expect(results.embeds[0]?.description).toContain("**1. Fixture track 0**");
+  expect(results.embeds[0]?.description).toContain("Track ID: `000000000000`");
+  expect(results.embeds[0]?.description).not.toContain("**9. ");
   expect(JSON.stringify(results)).not.toContain("/private/path");
   expect(results.files).toBeUndefined();
   const queue = await musicPresentation("queue", [found[1]!], { current: found[0] });
-  expect(queue.embeds[0]?.description).toBe("1 queued");
-  expect(queue.embeds[0]?.fields?.[0]).toMatchObject({ name: "Now playing", inline: false });
-  expect(queue.embeds[0]?.fields?.[1]).toMatchObject({ name: "1. Fixture track 1", inline: true });
+  expect(queue.embeds[0]?.description).toContain("**Up next · 1 queued**");
+  expect(queue.embeds[0]?.description).toContain("**Now playing**");
+  expect(queue.embeds[0]?.description).toContain("**1. Fixture track 1**");
+  expect(queue.embeds[0]?.fields).toBeUndefined();
 });
 
 test("missing or malformed fields omit metadata without inventing values or attachment URLs", async () => {
@@ -50,7 +50,18 @@ test("missing or malformed fields omit metadata without inventing values or atta
   expect(embed?.title).toBe("cut");
   expect(embed?.fields).toBeUndefined();
   expect(embed?.footer).toBeUndefined();
+  expect(embed?.image).toBeUndefined();
   expect(embed?.thumbnail).toBeUndefined();
   expect(result.files).toBeUndefined();
   expect(JSON.stringify(result)).not.toContain("/private/");
+});
+
+test("maximum-length descriptions preserve complete track IDs within Discord's limit", async () => {
+  const tracks = Array.from({length: 8}, (_, i) => ({...base, id:i.toString(16).padStart(12,"0"),
+    title:"T".repeat(300), artist:"A".repeat(300), album:"L".repeat(300)}));
+  const search = await musicPresentation("search", tracks);
+  const queue = await musicPresentation("queue", tracks, {current: tracks[0]});
+  expect(search.embeds[0]!.description!.length).toBeLessThanOrEqual(4096);
+  expect(queue.embeds[0]!.description!.length).toBeLessThanOrEqual(4096);
+  expect(search.embeds[0]!.description).toContain("Track ID: `000000000007`");
 });
