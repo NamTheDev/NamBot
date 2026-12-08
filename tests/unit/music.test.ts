@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findTracks, MusicLibrary, scanMusic, validateTrack } from "../../src/music-library";
-import { musicCommand } from "../../src/music-command";
+import { musicCommand, MusicCommands } from "../../src/music-command";
+import { ChannelType, type ChatInputCommandInteraction } from "discord.js";
 import { ffmpegArgs, MusicVoice } from "../../src/music-voice";
 
 let folder: string;
@@ -68,7 +69,7 @@ describe("Jellyfin music", () => {
     await expect(scanMusic(".")).rejects.toThrow("invalid_music_directory");
   });
   test("exposes the intended subcommands and a harmless empty playback state", () => {
-    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "queue", "skip", "stop"]);
+    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "queue", "skip", "stop", "voice-control"]);
     const voice = new MusicVoice(root);
     expect(voice.snapshot()).toEqual({ current: undefined, queue: [] });
     expect(voice.skip()).toBe(false);
@@ -81,4 +82,39 @@ describe("Jellyfin music", () => {
     expect(argv[argv.indexOf("-protocol_whitelist") + 1]).toBe("file,pipe");
     expect(argv.slice(-3)).toEqual(["-f", "opus", "pipe:1"]);
   });
+});
+
+
+test("music uses the exact requesting guild text channel for each track; public results are sanitized",async()=>{
+  await track("Artist/Album/00 - My Song.m4a");
+  const music=new MusicCommands(root);
+  const origins:unknown[]=[];
+  music.voice.enqueue=async (_voice,_track,receive,origin)=>{
+    expect(receive).toBe(true);
+    origins.push(origin);
+    return origins.length===1?"started":"queued";
+  };
+  const control={
+    available:true,enabled:true,
+    configure:(_mode:unknown)=>({content:"Voice controls are on.",visible:true}),
+  };
+  function command(kind:string,id="text-a",query="my song"){
+    return {inCachedGuild:()=>true,guildId:"guild",channel:{type:ChannelType.GuildText},channelId:id,user:{id:"owner"},
+      options:{getSubcommand:()=>kind,getString:()=>query},guild:{
+        members:{me:{id:"bot"}},voiceStates:{cache:{get:()=>({channel:{
+          type:ChannelType.GuildVoice,permissionsFor:()=>({has:()=>true}),
+        }})}},
+      },
+    } as unknown as ChatInputCommandInteraction;
+  }
+  const play=await music.run(command("play"),"guild",control);
+  expect(play.visible).toBe(true);
+  expect(play.content).toContain("My Song");
+  expect(play.content).not.toContain(root);
+  expect((await music.run(command("play","text-b"),"guild",control)).visible).toBe(true);
+  expect(origins).toEqual([{guild:"guild",channel:"text-a"},{guild:"guild",channel:"text-b"}]);
+  expect((await music.run(command("search"),"guild",control)).visible).toBe(true);
+  expect((await music.run(command("queue"),"guild",control)).visible).toBe(true);
+  expect((await music.run(command("search","text-a","missing"),"guild",control)).visible).toBe(false);
+  expect((await music.run(command("play"),"other-guild",control)).visible).toBe(false);
 });

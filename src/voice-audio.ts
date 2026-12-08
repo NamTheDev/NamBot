@@ -1,7 +1,7 @@
 import type { Readable } from "node:stream";
 
 const MAX_SAMPLES = 48_000 * 4;
-const MIN_SAMPLES = 48_000 * 0.45;
+const MIN_SAMPLES = 48_000 * 0.25;
 const MAX_BYTES = 128 * 1024;
 const CRC = Uint32Array.from({length:256}, (_,byte) => {
   let x = byte << 24;
