@@ -21,10 +21,10 @@ export const autoresponseCommand = new SlashCommandBuilder().setName("autorespon
     .addStringOption(o => o.setName("trigger").setDescription("Exact phrase (case-insensitive)").setRequired(true).setMaxLength(60))
     .addStringOption(o => o.setName("reply").setDescription("Text NamBot should reply with").setRequired(true).setMaxLength(800)))
   .addSubcommand(sub => sub.setName("remove").setDescription("Remove a saved rule in this channel")
-    .addStringOption(o => o.setName("trigger").setDescription("Exact phrase to remove").setRequired(true).setMaxLength(60)))
+    .addStringOption(o => o.setName("trigger").setDescription("Exact phrase to remove").setRequired(true).setMaxLength(60).setAutocomplete(true)))
   .addSubcommand(sub => sub.setName("list").setDescription("List saved rules in this channel"))
   .addSubcommand(sub => sub.setName("toggle").setDescription("Enable or disable a rule without deleting it")
-    .addStringOption(o => o.setName("trigger").setDescription("Exact phrase to change").setRequired(true).setMaxLength(60))
+    .addStringOption(o => o.setName("trigger").setDescription("Exact phrase to change").setRequired(true).setMaxLength(60).setAutocomplete(true))
     .addBooleanOption(o => o.setName("enabled").setDescription("Whether the rule can reply").setRequired(true)));
 
 function normalize(raw: string) {
@@ -102,6 +102,18 @@ export class AutoResponses {
     } finally {
       await unlink(pending).catch(()=>{});
     }
+  }
+
+  autocomplete(channelId: string, query: string): {name: string; value: string}[] {
+    const phrase = query.length <= 160 && /^ *$/.test(query) ? "" : normalize(query);
+    if (phrase === null) return [];
+    const rank = (trigger: string) => trigger === phrase ? 0 : trigger.startsWith(phrase) ? 1 : 2;
+    return [...this.#rules.values()]
+      .filter(r => r.channelId === channelId && r.trigger.includes(phrase))
+      .map(r => r.trigger)
+      .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en"))
+      .slice(0, 25)
+      .map(trigger => ({name: trigger, value: trigger}));
   }
 
   async command(i: Command) {
