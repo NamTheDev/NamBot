@@ -337,39 +337,57 @@ test("slash search has no query option, while slash play keeps autocomplete",()=
   expect(byName("play")).toMatchObject({options:[{name:"query",autocomplete:true}]});
 });
 
-test("adding an album track never starts playback and requires the same active queue guard and voice room",async()=>{
+test("Add to queue starts idle playback only in permitted voice and never moves an active session",async()=>{
   await track("Artist/Album/00 - Chosen Song.m4a");
   const music=new MusicCommands(root);
   const owner="111111111111111111", scope={owner,guild:"guild"};
-  let voiceId="active";
+  let voiceId:string|undefined,allowed=true,live=true;
+  const members:{me?:object;fetchMe:()=>Promise<object>}={me:{},fetchMe:async()=>{live=false;return {};}};
   const i={
     inCachedGuild:()=>true,isChatInputCommand:()=>false,context:InteractionContextType.Guild,
     guildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id:owner},
     authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
-    guild:{voiceStates:{cache:{get:()=>({channel:{type:ChannelType.GuildVoice,id:voiceId}})}}},
+    guild:{members,voiceStates:{cache:{get:()=>voiceId?{channel:{type:ChannelType.GuildVoice,id:voiceId,
+      permissionsFor:()=>({has:()=>allowed})}}:undefined}}},
   } as unknown as ChatInputCommandInteraction;
   const [chosen]=await music.loadAlbums(i,scope);
   expect(chosen?.title).toBe("Chosen Song");
-  let joined=0;
-  music.voice.enqueue=async()=>{joined++;return "started";};
-  expect(music.addAlbumTrack(i,scope,chosen!.id,undefined)).toEqual({
-    reply:{content:"Start music with /music play before adding to the queue.",visible:false},added:false,
-  });
-  expect(joined).toBe(0);
+  const start:unknown[]=[];
+  const enqueue=music.voice.enqueue.bind(music.voice);
+  music.voice.enqueue=async(channel,song,request)=>{
+    if(music.voice.channelId)return enqueue(channel,song,request);
+    start.push([channel.id,song.id,request]);return "started";
+  };
+  const add=(expected?:symbol,id=chosen!.id)=>music.addAlbumTrack(i,scope,id,expected,true,()=>live);
+  expect((await add()).reply.content).toContain("Join a regular voice channel");
+  voiceId="active";
+  allowed=false;
+  expect((await add()).reply.content).toContain("View Channel, Connect, and Speak");
+  allowed=true;
+  delete members.me;
+  expect((await add()).reply.content).toContain("Playback changed");
+  expect(start).toEqual([]);
+  live=true;
+  members.me={};
+  const started=await add();
+  expect(started.added).toBe(true);
+  expect(started.reply.visible).toBe(false);
+  expect(started.reply.embeds?.[0]?.author?.name).toBe("Now playing");
+  expect(start).toEqual([["active",chosen!.id,{host:owner,receive:true}]]);
   const session={channel:"active",track:{...chosen!,id:"000000000000"},ready:true,hostGuard:Symbol(),
     connection:{state:{status:VoiceConnectionStatus.Ready},joinConfig:{channelId:"active"}},queue:[] as typeof chosen[]};
   (music.voice as unknown as {session:typeof session}).session=session;
-  expect(music.addAlbumTrack(i,scope,chosen!.id,undefined).added).toBe(false);
+  expect((await add()).added).toBe(false);
   const expected=music.albumQueueGuard(i,scope);
   expect(expected).toBe(session.hostGuard);
   voiceId="other";
-  expect(music.addAlbumTrack(i,scope,chosen!.id,expected).reply.content).toContain("Join the active");
+  expect((await add(expected)).reply.content).toContain("Join the active");
   voiceId="active";
-  expect(music.addAlbumTrack(i,scope,"000000000099",expected).added).toBe(false);
-  const result=music.addAlbumTrack(i,scope,chosen!.id,expected);
-  expect(result.added).toBe(true);
-  expect(result.reply.visible).toBe(false);
-  expect(result.reply.content).toContain("position 1");
+  expect((await add(expected,"000000000099")).added).toBe(false);
+  const queued=await add(expected);
+  expect(queued.added).toBe(true);
+  expect(queued.reply.visible).toBe(false);
+  expect(queued.reply.embeds?.[0]?.description).toContain("**Queue position:** 1");
   expect(session.queue.map(item=>item?.id)).toEqual([chosen!.id]);
-  expect(joined).toBe(0);
+  expect(start).toHaveLength(1);
 });

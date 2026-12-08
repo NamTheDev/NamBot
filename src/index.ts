@@ -68,7 +68,7 @@ const musicAlbumSearch=new MusicAlbumSearch(guild,{
     return image&&card?.files?.length?{image,files:card.files}:undefined;
   },
   queueGuard:i=>music.albumQueueGuard(i,musicScope),
-  add:(i,id,expected)=>music.addAlbumTrack(i,musicScope,id,expected),
+  add:(i,id,expected,valid)=>music.addAlbumTrack(i,musicScope,id,expected,voiceControl.available,valid),
 });
 const musicDashboard=new MusicDashboard(guild,{
   mayOpen:i=>music.may(i,musicScope,"dashboard"),

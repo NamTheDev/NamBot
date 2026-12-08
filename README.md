@@ -1,6 +1,8 @@
 # NamBot
 
-A Discord bot built with Bun, TypeScript, and discord.js. Bend 2 handles its decision rules.
+A Discord bot for home server management, music playback, and chat automation.
+
+Built with Bun, TypeScript, and discord.js, with Bend 2 for decision rules.
 
 ## AI Disclaimer
 
@@ -81,7 +83,7 @@ Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of
 
 The configured owner runs normal music commands in the configured Discord server. A transferred host can use only host transfer and their own voice control settings. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
 
-- `/music search`: Open a private album dropdown. Pick an album, then a song to view its full track card. The album list shows numbered Artist - Album - Track rows. The detail card has Add to queue, which can add only to the existing playback session.
+- `/music search`: Browse a private list of albums and choose one from the dropdown. Pick a numbered track for its full details and local cover when available. **Add to queue** starts that track if playback is idle and you are in voice, or queues it if NamBot is already playing in your voice channel. Looking at a track alone never plays it.
 - `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Choose a track from autocomplete or use a track ID returned by search to resolve multiple matches.
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 - `/music transfer-host`: The current host can choose another human in the same voice channel. This transfers only session hosting, never owner privileges. No automatic handoff occurs; playback ends when the current host leaves.
@@ -96,9 +98,9 @@ The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 s
 ### Owner voice controls
 
 - In the configured server, open `/music voice-control`. Choose **Opt in**, **Opt out**, or **Status**. Direct voice control starts off. For the configured owner, opt-in and opt-out persist locally across restarts in `state/voice-control` and never transfer to a different configured owner. A transferred host must opt in individually for their current host session; consent is cleared on transfer or disconnect. Other members are not processed. Opting out cancels in-flight recognition immediately. The retired `/voice-suggestions` command and settings do not authorize direct voice commands.
-- Start music with `/music play` in a regular guild text channel while in a regular voice channel. Say only **skip**. A longer phrase, repetition, or negation is ignored. NamBot checks that the exact opted-in Discord account is also the current playback host. It skips directly if that account is still eligible and the same track is playing, then acknowledges in the exact text channel where that track was requested. There are no DMs or fallback channels. If the origin cannot be verified or the bot cannot post there, it does not skip.
+- Start music with `/music play` or **Add to queue** while in a regular voice channel. Say only **skip**. A longer phrase, repetition, or negation is ignored. NamBot checks that the exact opted-in Discord account is also the current playback host. It skips directly if that account is still eligible and the same track is playing, then acknowledges in the active voice channel’s text chat. There are no DMs or fallback channels. If the active voice chat cannot be verified or the bot cannot post there, it does not skip.
 - Whisper transcribes one bounded host clip at a time while music plays; no language model classifies or acts on it. Temporary files use private RAM-backed storage and are removed afterward. Audio and transcripts are not retained, sent to a cloud service, or logged. Manual `/music skip` is still available.
-- Successful music commands in regular guild text channels are visible there. Authorization failures and errors remain private; output does not include paths or credentials.
+- Music command replies and errors stay private. Actual playback notices go only to the voice channel’s text chat. Output does not include paths or credentials.
 
 ### Optional Keep code command
 
