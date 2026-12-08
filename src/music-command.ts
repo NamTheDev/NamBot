@@ -1,11 +1,11 @@
 import { Policy, bit } from "./policy/decisions";
-import { ChannelType, escapeMarkdown, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import type { ChatInputCommandInteraction } from "discord.js";
+import { ApplicationIntegrationType, ChannelType, escapeMarkdown, InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction } from "discord.js";
 import { MusicLibrary } from "./music-library";
 import type { Track } from "./music-library";
 import { MusicVoice } from "./music-voice";
 import { musicChoices } from "./music-autocomplete";
-import type { VoiceControl } from "./voice-control";
+import type { VoiceControl, VoiceControlMode } from "./voice-control";
 import { log } from "./logger";
 
 export const musicCommand = new SlashCommandBuilder()
@@ -19,14 +19,41 @@ export const musicCommand = new SlashCommandBuilder()
   .addSubcommand(c => c.setName("stop").setDescription("Stop playback, clear the queue, and leave voice"))
   .addSubcommand(c => c.setName("voice-control").setDescription("Opt in or out of local voice controls")
     .addStringOption(o=>o.setName("mode").setDescription("Choose Opt in, Opt out, or Status").addChoices(
-      {name:"Opt in",value:"opt-in"},{name:"Opt out",value:"opt-out"},{name:"Status",value:"status"})));
+      {name:"Opt in",value:"opt-in"},{name:"Opt out",value:"opt-out"},{name:"Status",value:"status"})))
+  .addSubcommand(c=>c.setName("transfer-host").setDescription("Transfer playback hosting to a person in the current voice channel")
+    .addUserOption(o=>o.setName("user").setDescription("New playback host").setRequired(true)));
 
 const label = (track: Track) => escapeMarkdown(track.label).slice(0, 130);
 const choices = (tracks: readonly Track[], count = 8) => tracks.slice(0, count).map(track =>
   "- " + label(track) + " (" + "`" + track.id + "`" + ")").join("\n");
 
 export type MusicReply={content:string;visible:boolean};
+export type MusicRequest =
+  {action:"search"|"play";query:string}|
+  {action:"queue"|"skip"|"stop"}|
+  {action:"voice-control";mode:VoiceControlMode}|
+  {action:"transfer-host";target:string};
+export type MusicAction=MusicRequest["action"]|"dashboard";
+export type MusicScope=Readonly<{owner:string;guild:string}>;
+export type MusicSurface=ChatInputCommandInteraction|ButtonInteraction|ModalSubmitInteraction|StringSelectMenuInteraction|UserSelectMenuInteraction;
+type MusicControl=Pick<VoiceControl,"available"|"enabled"|"configure">;
+type Guarded=Readonly<{expected:string|number|symbol|undefined}>;
 const reply=(content:string,visible=false):MusicReply=>({content,visible});
+
+export function isMusicAction(value:string|null):value is MusicAction {
+  return value!==null&&["search","play","queue","skip","stop","voice-control","transfer-host","dashboard"].includes(value);
+}
+
+function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined{
+  const action=i.options.getSubcommand(false);
+  if(action==="play"||action==="search")return {action,query:i.options.getString("query",true)};
+  if(action==="queue"||action==="skip"||action==="stop")return {action};
+  if(action==="transfer-host")return {action,target:i.options.getUser("user",true).id};
+  if(action==="voice-control"){
+    const mode=i.options.getString("mode")??"status";
+    if(mode==="opt-in"||mode==="opt-out"||mode==="status")return {action,mode};
+  }
+}
 
 export class MusicCommands {
   private readonly library: MusicLibrary;
@@ -42,18 +69,55 @@ export class MusicCommands {
     return musicChoices(this.library.cachedTracks(),query);
   }
 
-  async run(i:ChatInputCommandInteraction,allowedGuild:string,
-    control:Pick<VoiceControl,"available"|"enabled"|"configure">):Promise<MusicReply>{
-    const inGuild=i.inCachedGuild();
-    const kind=i.options.getSubcommand();
-    if(inGuild&&i.guildId===allowedGuild&&kind==="voice-control"){
-      const mode=i.options.getString("mode")??"status";
-      if(mode!=="opt-in"&&mode!=="opt-out"&&mode!=="status")return reply("Choose Opt in, Opt out, or Status.");
-      return control.configure(mode);
+  guard(action:MusicAction){return this.voice.guard(action);}
+
+  may(i:MusicSurface,scope:MusicScope,action:MusicAction):boolean{
+    if(!i.inCachedGuild()||i.guildId!==scope.guild||i.context!==InteractionContextType.Guild||
+      i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]!==scope.guild||i.user.bot||
+      i.channel?.guildId!==scope.guild||i.channel.id!==i.channelId||
+      (i.isChatInputCommand()&&i.commandGuildId!==scope.guild))return false;
+    const voiceChannel=this.voice.channelId;
+    const isHost=!!voiceChannel&&this.voice.hostId===i.user.id&&
+      i.guild.voiceStates.cache.get(i.user.id)?.channelId===voiceChannel;
+    if(action==="transfer-host")return isHost;
+    return i.user.id===scope.owner||(isHost&&(action==="dashboard"||action==="voice-control"));
+  }
+
+  async find(i:MusicSurface,scope:MusicScope,query:string){
+    if(!this.may(i,scope,"search")||!query.trim()||query.length>120)return [];
+    const tracks=await this.library.search(query);
+    return this.may(i,scope,"search")?musicChoices(tracks,query):[];
+  }
+
+  async run(i:ChatInputCommandInteraction,scope:MusicScope,control:MusicControl):Promise<MusicReply>{
+    const request=slashMusicRequest(i);
+    return request?this.execute(i,scope,control,request):reply("Unknown music command.");
+  }
+
+  async execute(i:MusicSurface,scope:MusicScope,control:MusicControl,request:MusicRequest,guarded?:Guarded):Promise<MusicReply>{
+    const kind=request.action;
+    if(!this.may(i,scope,kind)||!i.inCachedGuild())return reply("Not authorized.");
+    const fresh=()=>!guarded||this.guard(kind)===guarded.expected;
+    if(!fresh())return reply("Playback changed. Reopen the dashboard to try again.");
+    if(kind==="voice-control")return control.configure(request.mode,i.user.id);
+    if(kind==="transfer-host"){
+      const channel=this.voice.channelId, id=request.target;
+      if(!channel||!/^\d{17,20}$/.test(id)||id===i.user.id||i.guild.voiceStates.cache.get(id)?.channelId!==channel){
+        return reply("Choose another person in the current voice channel.");
+      }
+      const selected=i.guild.members.cache.get(id)??await i.guild.members.fetch(id).catch(()=>undefined);
+      if(!selected||selected.id!==id||selected.user.bot||selected.user.system){
+        return reply("The target must be a member in the current voice channel.");
+      }
+      if(!fresh()||!this.may(i,scope,kind)||this.voice.channelId!==channel||
+        i.guild.voiceStates.cache.get(id)?.channelId!==channel||!this.voice.transferHost(i.user.id,id)){
+        return reply("The host, track, or voice channel changed. Try again.");
+      }
+      return reply("Playback host transferred to <@"+id+">. The new host can opt in with /music voice-control.",true);
     }
-    const access=Policy.music_access(bit(inGuild&&i.guildId===allowedGuild),bit(!!this.library.root)).$;
+    const access=Policy.music_access(bit(true),bit(!!this.library.root)).$;
     if(access==="NoLibrary")return reply("The local music library isn’t configured.");
-    if(access!=="MusicReady"||!inGuild)return reply("Music is only available in the configured server.");
+    if(access!=="MusicReady")return reply("Music is only available in the configured server.");
     if(kind==="queue"){
       const cur=this.voice.snapshot();
       if(!cur.current&&!cur.queue.length)return reply("Nothing is playing or queued.",true);
@@ -66,7 +130,8 @@ export class MusicCommands {
     if(kind==="stop")return this.voice.stop()?reply("Playback stopped. I left the voice channel.",true):reply("Nothing to stop.");
     if(kind==="skip")return this.voice.skip()?reply("Skipped the current track.",true):reply("Nothing to skip.");
     if(kind!=="play"&&kind!=="search")return reply("Unknown music command.");
-    const query=i.options.getString("query",true);
+    const query=request.query.trim();
+    if(!query||query.length>120)return reply("Enter a track title, artist, album, or track ID.");
     let tracks:Track[];
     try{tracks=await this.library.search(query);}
     catch{log("warn","music_library_unavailable");return reply("The local music library is unavailable.");}
@@ -81,7 +146,7 @@ export class MusicCommands {
     if(!channel.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return reply("I need View Channel, Connect, and Speak in your voice channel.");
     }
-    const origin=i.channel?.type===ChannelType.GuildText?{guild:i.guildId,channel:i.channelId}:undefined;
+    const origin=i.channel?.type===ChannelType.GuildText?{guild:i.guildId,channel:i.channel.id}:undefined;
     const status=await this.voice.enqueue(channel,first,{host:i.user.id,receive:control.available,origin});
     if(status==="started"){
       const tip=control.available&&origin

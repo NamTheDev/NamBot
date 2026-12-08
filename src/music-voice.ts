@@ -29,6 +29,8 @@ type Session = {
   channel: string;
   guild: string;
   host: string;
+  hostGuard: symbol;
+  trackGuard?: symbol;
   connection: VoiceConnection;
   player: AudioPlayer;
   queue: QueueEntry[];
@@ -53,9 +55,33 @@ export class MusicVoice {
   private session?: Session;
   private attempt?: VoiceAttempt;
   onSpeaker?: (speaker:string,channel:string)=>Promise<void>;
+  onHostChanged?: ()=>void;
   constructor(private readonly root: string | undefined) {}
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
+  get hostId() { return this.session?.host; }
+
+  guard(action:string):symbol|undefined {
+    if(action==="skip")return this.session?.trackGuard;
+    if(action==="stop"||action==="transfer-host")return this.session?.hostGuard;
+    return undefined;
+  }
+
+  transferHost(actor:string,target:string){
+    const s=this.session;
+    if(!s?.track||!s.ready||s.host!==actor||!target||target===actor)return false;
+    this.attempt?.close();
+    s.host=target;
+    s.hostGuard=Symbol();
+    s.trackGuard=Symbol();
+    this.onHostChanged?.();
+    return true;
+  }
+
+  voiceStateChanged(guild:string,user:string,channel:string|null,bot:string|undefined){
+    const s=this.session;
+    if(s?.guild===guild&&(user===s.host||user===bot)&&channel!==s.channel)this.stop();
+  }
 
   async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {
     if(!this.root||!request.host)return "unavailable";
@@ -78,7 +104,7 @@ export class MusicVoice {
       selfDeaf: !receive, selfMute: false, daveEncryption: true,
     });
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    s = { channel: channel.id, guild: channel.guild.id, host, connection, player, queue: [entry], ready: false, generation: 0 };
+    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: [entry], ready: false, generation: 0 };
     const current = s;
     this.session = current;
     if(receive){
@@ -162,6 +188,7 @@ export class MusicVoice {
     const s = this.session;
     if (!s) return false;
     this.session = undefined;
+    this.onHostChanged?.();
     if(s.onSpeaking)s.connection.receiver.speaking.off("start",s.onSpeaking);
     if (s.idle) clearTimeout(s.idle);
     this.clearTrack(s);
@@ -176,6 +203,7 @@ export class MusicVoice {
     const child = s.child;
     s.child = undefined;
     s.track = undefined;
+    s.trackGuard=undefined;
     child?.kill("SIGKILL");
   }
 
@@ -192,6 +220,7 @@ export class MusicVoice {
       return false;
     }
     s.track = entry;
+    s.trackGuard=Symbol();
     const {track}=entry;
     const generation = ++s.generation;
     try {
