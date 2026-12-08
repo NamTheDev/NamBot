@@ -5,6 +5,7 @@ import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
 import { VoiceSuggestions, voiceSuggestionsCommand } from "./voice-suggestions";
+import { ownerVoicePreference } from "./owner-voice-preference";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -41,7 +42,10 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   ...(plainAutoresponses ? [GatewayIntentBits.MessageContent] : [])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
-const voiceSuggestions = new VoiceSuggestions(client, music.voice, guild, owner);
+const voiceSuggestions = new VoiceSuggestions(client, music.voice, guild, owner, ownerVoicePreference(
+  Bun.env.VOICE_SUGGESTIONS_OWNER_AUTO==="true",
+  fileURLToPath(new URL("../state/owner-voice-suggestions.disabled", import.meta.url)),
+));
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
