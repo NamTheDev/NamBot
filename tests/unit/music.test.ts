@@ -86,15 +86,14 @@ describe("Jellyfin music", () => {
 });
 
 
-test("music uses the exact requesting guild text channel for each track; public results are sanitized",async()=>{
+test("music enqueues in the current voice channel without binding notification to the request chat",async()=>{
   await track("Artist/Album/00 - My Song.m4a");
   const music=new MusicCommands(root);
-  const origins:unknown[]=[];
-  music.voice.enqueue=async (_voice,_track,request)=>{
-    expect(request.receive).toBe(true);
-    expect(request.host).toBe("owner");
-    origins.push(request.origin);
-    return origins.length===1?"started":"queued";
+  const joined:string[]=[];
+  music.voice.enqueue=async (channel,_track,request)=>{
+    expect(request).toEqual({host:"owner",receive:true});
+    joined.push(channel.id);
+    return joined.length===1?"started":"queued";
   };
   const control={
     available:true,enabled:true,
@@ -106,7 +105,7 @@ test("music uses the exact requesting guild text channel for each track; public 
       channel:{type:ChannelType.GuildText,id,guildId:"guild"},channelId:id,user:{id:"owner"},
       options:{getSubcommandGroup:()=>null,getSubcommand:()=>kind,getString:()=>query},guild:{
         members:{me:{id:"bot"}},voiceStates:{cache:{get:()=>({channel:{
-          type:ChannelType.GuildVoice,permissionsFor:()=>({has:()=>true}),
+          id:"active-voice",type:ChannelType.GuildVoice,permissionsFor:()=>({has:()=>true}),
         }})}},
       },
     } as unknown as ChatInputCommandInteraction;
@@ -116,7 +115,7 @@ test("music uses the exact requesting guild text channel for each track; public 
   expect(play.content).toContain("My Song");
   expect(play.content).not.toContain(root);
   expect((await music.run(command("play","text-b"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
-  expect(origins).toEqual([{guild:"guild",channel:"text-a"},{guild:"guild",channel:"text-b"}]);
+  expect(joined).toEqual(["active-voice","active-voice"]);
   expect((await music.run(command("search"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
   expect((await music.run(command("queue"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
   expect((await music.run(command("search","text-a","missing"),{owner:"owner",guild:"guild"},control)).visible).toBe(false);
@@ -127,17 +126,22 @@ test("music uses the exact requesting guild text channel for each track; public 
 test("voice attempts bind the exact playback host and generation without initiating audio",()=>{
   const voice=new MusicVoice(root);
   const session={host:"original-host",guild:"guild",channel:"voice",ready:true,generation:1,hostGuard:Symbol(),trackGuard:Symbol(),
-    track:{origin:{guild:"guild",channel:"track-text"}},
-    connection:{joinConfig:{selfDeaf:false},state:{status:VoiceConnectionStatus.Ready}},
+    track:{id:"track"},
+    connection:{joinConfig:{selfDeaf:false,channelId:"voice"},state:{status:VoiceConnectionStatus.Ready}},
     player:{state:{status:AudioPlayerStatus.Playing}}};
   (voice as unknown as {session:typeof session}).session=session;
   expect(voice.prepareVoiceCommand("another-speaker",()=>true)).toBeUndefined();
   expect(voice.prepareVoiceCommand("original-host",()=>false)).toBeUndefined();
   const attempt=voice.prepareVoiceCommand("original-host",()=>true)!;
   expect(attempt.host).toBe("original-host");
+  expect(attempt.chat.channel).toBe("voice");
+  expect(attempt.chat.valid()).toBe(true);
   expect(attempt.valid()).toBe(true);
   session.generation++;
   expect(attempt.valid()).toBe(false);
+  expect(attempt.chat.valid()).toBe(true);
+  session.connection.joinConfig.channelId="elsewhere";
+  expect(attempt.chat.valid()).toBe(false);
   attempt.close();
 });
 
@@ -145,8 +149,8 @@ test("voice attempts bind the exact playback host and generation without initiat
 test("transfer validity is session-scoped; old host leaving cannot end playback but new host leaving does",()=>{
   const voice=new MusicVoice(root);
   const session={host:"initial-owner",guild:"guild",channel:"voice",ready:true,generation:1,
-    hostGuard:Symbol(),trackGuard:Symbol(),track:{origin:{guild:"guild",channel:"track-text"}},
-    connection:{joinConfig:{selfDeaf:false},state:{status:VoiceConnectionStatus.Ready}},
+    hostGuard:Symbol(),trackGuard:Symbol(),track:{id:"track"},
+    connection:{joinConfig:{selfDeaf:false,channelId:"voice"},state:{status:VoiceConnectionStatus.Ready}},
     player:{state:{status:AudioPlayerStatus.Playing}}};
   (voice as unknown as {session:typeof session}).session=session;
   const oldTrack=voice.guard("skip"),oldHost=voice.guard("transfer-host");
@@ -161,6 +165,7 @@ test("transfer validity is session-scoped; old host leaving cannot end playback 
   expect(voice.guard("skip")).not.toBe(oldTrack);
   expect(voice.guard("stop")).not.toBe(oldHost);
   expect(attempt.signal.aborted).toBe(true);
+  expect(attempt.chat.valid()).toBe(false);
   expect(attempt.skip()).toBe(false);
   expect(changes).toBe(1);
   voice.voiceStateChanged("guild","initial-owner",null,"bot");

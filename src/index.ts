@@ -5,6 +5,7 @@ import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { MusicCommands, isGuardedMusicAction, musicAction, musicCommand } from "./music-command";
 import { VoiceControl, resolveVoiceAck } from "./voice-control";
+import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
 import { MusicDashboard } from "./music-dashboard";
@@ -46,10 +47,20 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   ...(plainAutoresponses ? [GatewayIntentBits.MessageContent] : [])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
+const activeVoiceChat=resolveVoiceChat(client,guild,(result,embed,attachment)=>{
+  const allowedMentions={parse:[] as []};
+  if(!embed||!result.embeds?.length)return {content:result.content,allowedMentions};
+  if(attachment&&result.files?.length)return {embeds:result.embeds,files:result.files,allowedMentions};
+  const embeds=result.embeds.map(({image:_image,thumbnail:_thumbnail,...rest})=>rest);
+  return {embeds,allowedMentions};
+});
+music.voice.onTrackPlaying=async (track,chat)=>{
+  await postNowPlaying(chat,activeVoiceChat,()=>music.playingNotice(track));
+};
 const voiceControl = new VoiceControl(music.voice, owner,
   voiceControlPreference(fileURLToPath(new URL("../state/voice-control",import.meta.url)),owner),
   (speaker,channel)=>client.guilds.cache.get(guild)?.voiceStates.cache.get(speaker)?.channelId===channel,
-  resolveVoiceAck(client,guild),
+  resolveVoiceAck(activeVoiceChat),
 );
 const musicDashboard=new MusicDashboard(guild,{
   mayOpen:i=>music.may(i,musicScope,"dashboard"),

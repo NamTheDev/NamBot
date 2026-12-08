@@ -90,6 +90,11 @@ export class MusicCommands {
     return musicChoices(this.library.cachedTracks(),query);
   }
 
+  playingNotice(track:Track):Promise<MusicReply>{
+    const root=this.library.root;
+    return present("Now playing: "+label(track),true,"playing",[track],root?{root}:{});
+  }
+
   guard(action:MusicAction){return this.voice.guard(action);}
 
   captureGuard(action:MusicAction):Guarded|undefined{
@@ -176,8 +181,7 @@ export class MusicCommands {
     if(!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return reply("I need View Channel, Connect, and Speak in your voice channel.");
     }
-    const origin=i.channel?.type===ChannelType.GuildText?{guild:i.guildId,channel:i.channel.id}:undefined;
-    const status=await this.voice.enqueue(current,first,{host:i.user.id,receive:control.available,origin});
+    const status=await this.voice.enqueue(current,first,{host:i.user.id,receive:control.available});
     const root=this.library.root;
     if(status==="started")return present("Now playing: "+label(first),true,"playing",[first],root?{root}:{});
     if(status==="queued"){

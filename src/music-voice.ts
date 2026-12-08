@@ -21,9 +21,8 @@ export function ffmpegArgs(path: string, format: string) {
     "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", "96k", "-application", "audio", "-f", "opus", "pipe:1"];
 }
 
-export type VoiceTextOrigin = Readonly<{ guild: string; channel: string }>;
-export type PlaybackRequest = Readonly<{ host: string; receive: boolean; origin?: VoiceTextOrigin }>;
-type QueueEntry = { track: Track; origin?: VoiceTextOrigin };
+export type VoiceChatTarget = Readonly<{ guild: string; channel: string; valid():boolean }>;
+export type PlaybackRequest = Readonly<{ host: string; receive: boolean }>;
 
 type Session = {
   channel: string;
@@ -33,10 +32,11 @@ type Session = {
   trackGuard?: symbol;
   connection: VoiceConnection;
   player: AudioPlayer;
-  queue: QueueEntry[];
+  queue: Track[];
   ready: boolean;
   generation: number;
-  track?: QueueEntry;
+  announced?: number;
+  track?: Track;
   child?: ChildProcess;
   idle?: ReturnType<typeof setTimeout>;
   onSpeaking?: (speaker:string)=>void;
@@ -45,7 +45,7 @@ type Session = {
 export interface VoiceAttempt {
   readonly signal: AbortSignal;
   readonly host: string;
-  readonly origin: VoiceTextOrigin;
+  readonly chat: VoiceChatTarget;
   valid(): boolean;
   skip(): boolean;
   capture(): Promise<Buffer[]|undefined>;
@@ -56,6 +56,7 @@ export class MusicVoice {
   private attempt?: VoiceAttempt;
   onSpeaker?: (speaker:string,channel:string)=>Promise<void>;
   onHostChanged?: ()=>void;
+  onTrackPlaying?: (track:Track,chat:VoiceChatTarget)=>Promise<void>;
   constructor(private readonly root: string | undefined) {}
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
@@ -85,8 +86,7 @@ export class MusicVoice {
 
   async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {
     if(!this.root||!request.host)return "unavailable";
-    const {host,receive,origin}=request;
-    const entry:QueueEntry={track,origin};
+    const {host,receive}=request;
     let s = this.session;
     const action=Policy.voice_enqueue(bit(!!s && s.channel!==channel.id),
       bit(!!s && s.queue.length>=MAX_QUEUE),bit(!!s && (!s.ready || !!s.track))).$;
@@ -94,7 +94,7 @@ export class MusicVoice {
     if (action==="VoiceFull") return "full";
     if (action!=="StartPlayback" && action!=="Enqueue") return "unavailable";
     if (s) {
-      s.queue.push(entry);
+      s.queue.push(track);
       if (action==="Enqueue") return "queued";
       return await this.advance(s) ? "started" : "unavailable";
     }
@@ -104,7 +104,7 @@ export class MusicVoice {
       selfDeaf: !receive, selfMute: false, daveEncryption: true,
     });
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: [entry], ready: false, generation: 0 };
+    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: [track], ready: false, generation: 0 };
     const current = s;
     this.session = current;
     if(receive){
@@ -115,6 +115,9 @@ export class MusicVoice {
       connection.receiver.speaking.on("start",current.onSpeaking);
     }
     player.on("error", () => log("warn", "music_player_error"));
+    player.on("stateChange",(_old,state)=>{
+      if(state.status===AudioPlayerStatus.Playing)this.trackPlaying(current,state.resource.metadata);
+    });
     player.on(AudioPlayerStatus.Idle, () => {
       if (this.session !== current) return;
       this.clearTrack(current);
@@ -144,16 +147,17 @@ export class MusicVoice {
   }
 
   prepareVoiceCommand(speaker:string, eligible:()=>boolean):VoiceAttempt|undefined {
-    const s=this.session, origin=s?.track?.origin;
-    if(this.attempt||!s||s.host!==speaker||!origin||origin.guild!==s.guild||!s.ready||s.connection.joinConfig.selfDeaf||
-      s.player.state.status!==AudioPlayerStatus.Playing||!eligible())return;
+    const s=this.session;
+    if(this.attempt||!s?.track||s.host!==speaker||s.connection.joinConfig.selfDeaf||
+      s.player.state.status!==AudioPlayerStatus.Playing)return;
+    const chat=this.chatTarget(s,()=>s.host===speaker&&eligible());
+    if(!chat.valid())return;
     const generation=s.generation, controller=new AbortController();
     let started=false;
-    const stillCurrent=()=>this.session===s&&s.host===speaker&&s.generation===generation&&!!s.track&&s.ready&&
-      s.connection.state.status===VoiceConnectionStatus.Ready&&s.player.state.status===AudioPlayerStatus.Playing&&eligible();
-    const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&stillCurrent();
+    const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&chat.valid()&&
+      s.generation===generation&&!!s.track&&s.player.state.status===AudioPlayerStatus.Playing;
     const attempt:VoiceAttempt={
-      signal:controller.signal,host:s.host,origin,valid,
+      signal:controller.signal,host:s.host,chat,valid,
       skip:()=>valid()&&this.skip(),
       capture:async()=>{
         if(started||!valid())return;
@@ -173,7 +177,7 @@ export class MusicVoice {
 
   snapshot() {
     const s = this.session;
-    return { current: s?.track?.track, queue: s?.queue.map(entry=>entry.track) ?? [] };
+    return { current: s?.track, queue: s?.queue.slice() ?? [] };
   }
 
   skip() {
@@ -197,6 +201,21 @@ export class MusicVoice {
     return true;
   }
 
+  private chatTarget(s:Session,extra:()=>boolean):VoiceChatTarget{
+    return {guild:s.guild,channel:s.channel,valid:()=>this.session===s&&s.ready&&
+      s.connection.state.status===VoiceConnectionStatus.Ready&&s.connection.joinConfig.channelId===s.channel&&extra()};
+  }
+
+  private trackPlaying(s:Session,metadata:unknown){
+    const track=s.track, generation=s.generation;
+    if(!this.onTrackPlaying||!track||metadata!==generation||s.announced===generation)return;
+    const chat=this.chatTarget(s,()=>s.generation===generation&&s.track===track&&
+      s.player.state.status===AudioPlayerStatus.Playing&&s.player.state.resource.metadata===generation);
+    if(!chat.valid())return;
+    s.announced=generation;
+    void this.onTrackPlaying(track,chat).catch(()=>log("warn","music_now_playing_failed"));
+  }
+
   private clearTrack(s: Session) {
     this.attempt?.close();
     s.generation++;
@@ -211,17 +230,16 @@ export class MusicVoice {
     const root = this.root;
     if (this.session !== s || s.track || !s.ready || !root) return false;
     if (s.idle) clearTimeout(s.idle);
-    const entry = s.queue.shift();
-    if (!entry) {
+    const track = s.queue.shift();
+    if (!track) {
       s.idle = setTimeout(() => {
         if (this.session === s && !s.track && !s.queue.length) this.stop();
       }, IDLE_MS);
       s.idle.unref();
       return false;
     }
-    s.track = entry;
+    s.track = track;
     s.trackGuard=Symbol();
-    const {track}=entry;
     const generation = ++s.generation;
     try {
       const file = await validateTrack(root, track);
@@ -236,7 +254,7 @@ export class MusicVoice {
       };
       child.once("error", fail);
       child.once("exit", code => { if (code !== 0) fail(); });
-      s.player.play(createAudioResource(child.stdout, { inputType: StreamType.OggOpus }));
+      s.player.play(createAudioResource(child.stdout,{inputType:StreamType.OggOpus,metadata:generation}));
       return true;
     } catch {
       if (this.session === s && s.generation === generation) {

@@ -2,11 +2,9 @@ import { expect,test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChannelType } from "discord.js";
-import type { Client } from "discord.js";
-import { VoiceControl, resolveVoiceAck } from "../../src/voice-control";
+import { VoiceControl } from "../../src/voice-control";
 import { voiceControlPreference } from "../../src/voice-control-preference";
-import type { MusicVoice, VoiceTextOrigin } from "../../src/music-voice";
+import type { MusicVoice, VoiceChatTarget } from "../../src/music-voice";
 import { isVoiceSkip } from "../../src/voice-skip";
 
 test("the spoken command is one word; only surrounding whitespace, case and terminal punctuation are ignored",()=>{
@@ -42,10 +40,10 @@ function fixture(opts:{
   resolveOrigin?:()=>void;
   transcribe?:(signal:AbortSignal)=>Promise<string>;
 }={}){
-  const trackOrigin={guild:"configured-guild",channel:"track-text"} as const;
-  const requested:VoiceTextOrigin[]=[];
-  const notices:VoiceTextOrigin[]=[];
   const state={enabled:opts.enabled??true,inRoom:true,track:true,host:"owner",skips:0,captures:0,transcribed:0};
+  const voiceChat={guild:"configured-guild",channel:"voice",valid:()=>state.inRoom};
+  const requested:VoiceChatTarget[]=[];
+  const notices:VoiceChatTarget[]=[];
   let active:AbortController|undefined;
   const voice:Pick<MusicVoice,"onSpeaker"|"onHostChanged"|"prepareVoiceCommand"|"privacyChanged"|"hostId"|"channelId">={
     get hostId(){return state.host;},
@@ -58,7 +56,7 @@ function fixture(opts:{
       active=token;
       const valid=()=>state.track&&!token.signal.aborted&&eligible();
       return {
-        signal:token.signal,host:opts.host??state.host,origin:trackOrigin,valid,
+        signal:token.signal,host:opts.host??state.host,chat:voiceChat,valid,
         async capture(){
           state.captures++;
           return [Buffer.from([0xf8,0xff,0xfe])];
@@ -79,7 +77,7 @@ function fixture(opts:{
   },(_speaker,channel)=>state.inRoom&&channel==="voice",async origin=>{
     requested.push(origin);
     opts.resolveOrigin?.();
-    return opts.validOrigin===false?undefined:async()=>{notices.push(origin);};
+    return opts.validOrigin===false?undefined:async()=>{notices.push(origin);return true;};
   },{
     available:true,
     async transcribe(_packets,signal){
@@ -93,10 +91,10 @@ function fixture(opts:{
     state.host=target;
     voice.onHostChanged?.();
   };
-  return {app,speak,transfer,state,notices,requested,trackOrigin};
+  return {app,speak,transfer,state,notices,requested,voiceChat};
 }
 
-test("only the opted-in owner can skip and a single acknowledgement goes to that track's origin",async()=>{
+test("only the opted-in owner can skip and a single acknowledgement goes to the active voice chat",async()=>{
   const f=fixture({enabled:false});
   expect(f.app.configure("status","owner").content).toContain("off");
   await f.speak();
@@ -108,7 +106,7 @@ test("only the opted-in owner can skip and a single acknowledgement goes to that
   await f.speak();
   expect(f.state.transcribed).toBe(1);
   expect(f.state.skips).toBe(1);
-  expect(f.notices).toEqual([f.trackOrigin]);
+  expect(f.notices).toEqual([f.voiceChat]);
   await f.speak();
   expect(f.state.skips).toBe(1);
 });
@@ -129,13 +127,13 @@ test("ordinary speech, unverified routes and a replaced track never execute a sk
 
   const noRoute=fixture({validOrigin:false});
   await noRoute.speak();
-  expect(noRoute.requested).toEqual([noRoute.trackOrigin]);
+  expect(noRoute.requested).toEqual([noRoute.voiceChat]);
   expect(noRoute.state.skips).toBe(0);
   expect(noRoute.notices).toEqual([]);
 
   const replaced=fixture({resolveOrigin:()=>{replaced.state.track=false;}});
   await replaced.speak();
-  expect(replaced.requested).toEqual([replaced.trackOrigin]);
+  expect(replaced.requested).toEqual([replaced.voiceChat]);
   expect(replaced.state.skips).toBe(0);
   expect(replaced.notices).toEqual([]);
 });
@@ -155,33 +153,6 @@ test("opt-out immediately aborts a clip and invalidates a resulting command",asy
   expect(f.requested).toEqual([]);
   expect(f.state.skips).toBe(0);
 });
-
-test("acknowledgement never falls back from the exact configured guild text route",async()=>{
-  const emitted:{content:string;allowedMentions:object}[]=[];
-  let permissions=true;
-  const channel={
-    id:"track-text",guildId:"guild",type:ChannelType.GuildText,
-    permissionsFor:()=>({has:()=>permissions}),
-    async send(body:{content:string;allowedMentions:object}){emitted.push(body);},
-  };
-  const client={user:{id:"bot"},channels:{fetch:async()=>channel}} as unknown as Client;
-  const resolve=resolveVoiceAck(client,"guild");
-  expect(await resolve({guild:"other",channel:"track-text"})).toBeUndefined();
-  expect(await resolve({guild:"guild",channel:"wrong-text"})).toBeUndefined();
-  channel.guildId="other";
-  expect(await resolve({guild:"guild",channel:"track-text"})).toBeUndefined();
-  channel.guildId="guild";
-  channel.type=ChannelType.DM;
-  expect(await resolve({guild:"guild",channel:"track-text"})).toBeUndefined();
-  channel.type=ChannelType.GuildText;
-  permissions=false;
-  expect(await resolve({guild:"guild",channel:"track-text"})).toBeUndefined();
-  expect(emitted).toEqual([]);
-  permissions=true;
-  await (await resolve({guild:"guild",channel:"track-text"}))!();
-  expect(emitted).toEqual([{content:"Skipped the current track.",allowedMentions:{parse:[]}}]);
-});
-
 
 test("a transferred guest must opt in as host and loses that consent after another transfer",async()=>{
   const f=fixture();
@@ -215,7 +186,7 @@ test("usage, consent and status are private; usage is informative without opting
   expect(usage.content).toBe("");
   expect(usage.embeds).toHaveLength(1);
   const document=JSON.stringify(usage.embeds?.[0]);
-  for(const phrase of ["opt-in","opt-out","status","transfer-host","playback host","one word","original text channel"]){
+  for(const phrase of ["opt-in","opt-out","status","transfer-host","playback host","one word","active voice channel"]){
     expect(document).toContain(phrase);
   }
   expect(f.state.enabled).toBe(false);
