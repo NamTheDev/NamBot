@@ -3,7 +3,7 @@ import { createFunnelList } from "./funnel-command";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
-import { MusicCommands, isMusicAction, musicCommand } from "./music-command";
+import { MusicCommands, isGuardedMusicAction, isMusicAction, musicCommand } from "./music-command";
 import { VoiceControl, resolveVoiceAck } from "./voice-control";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
@@ -56,7 +56,7 @@ const musicDashboard=new MusicDashboard(guild,{
   guard:(_i,action)=>music.guard(action),
   find:(i,query)=>music.find(i,musicScope,query),
   run:(i,request,expected)=>{
-    const guarded=request.action==="skip"||request.action==="stop"||request.action==="transfer-host";
+    const guarded=isGuardedMusicAction(request.action);
     return music.execute(i,musicScope,voiceControl,request,guarded?{expected}:undefined);
   },
 });
@@ -259,12 +259,15 @@ client.on(Events.InteractionCreate, async i=>{
   }
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
   if(i.isChatInputCommand() && !["status","help","music"].includes(i.commandName)) return;
+  let musicGuard:ReturnType<MusicCommands["captureGuard"]>=undefined;
   if(i.isChatInputCommand()&&i.commandName==="music"){
     const musicAction=i.options.getSubcommand(false);
     if(!isMusicAction(musicAction)||!music.may(i,musicScope,musicAction)){
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
     }
+    // Capture even an absent track/session before Discord's defer can yield.
+    musicGuard=music.captureGuard(musicAction);
   } else {
     const personal=i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
     if(!authorized(i.user.id,i.guildId,personal,owner,guild)){
@@ -295,7 +298,7 @@ client.on(Events.InteractionCreate, async i=>{
     if (i.commandName === "music") {
       command = "music " + i.options.getSubcommand();
       log("info", "command_started", {command});
-      const result = await music.run(i, musicScope, voiceControl);
+      const result = await music.run(i, musicScope, voiceControl, musicGuard);
       if(result.visible&&i.channel?.type===ChannelType.GuildText&&i.channel.guildId===guild){
         // Resolve the original private defer before sending a public follow-up.
         await i.editReply({content:"Posted in this channel.",allowedMentions:mentions});

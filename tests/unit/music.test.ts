@@ -209,3 +209,39 @@ test("the exact current host can transfer only to a human in the same room, with
   expect((await music.execute(i(guest),scope,control,{action:"transfer-host",target:owner})).visible).toBe(true);
   expect(host).toBe(owner);
 });
+
+test("slash actions retain pre-defer track and session guards, even when playback was absent",async()=>{
+  const music=new MusicCommands(root);
+  const owner="111111111111111111", guest="222222222222222222";
+  const scope={owner,guild:"guild"};
+  let token:symbol|undefined;
+  const actions:string[]=[];
+  const control={available:true,enabled:true,configure:()=>({content:"Ready",visible:true})};
+  Object.defineProperties(music.voice,{channelId:{get:()=>"voice"},hostId:{get:()=>owner}});
+  music.voice.guard=()=>token;
+  music.voice.skip=()=>{actions.push("skip");return true;};
+  music.voice.stop=()=>{actions.push("stop");return true;};
+  music.voice.transferHost=()=>{actions.push("transfer-host");return true;};
+  const member={id:guest,user:{id:guest,bot:false,system:false}};
+  const voiceStates=new Map([[owner,{channelId:"voice"}],[guest,{channelId:"voice"}]]);
+  const interaction=(kind:string)=>({
+    inCachedGuild:()=>true,isChatInputCommand:()=>true,context:InteractionContextType.Guild,
+    guildId:"guild",commandGuildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id:owner},
+    authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
+    options:{getSubcommand:()=>kind,getUser:()=>({id:guest})},
+    guild:{voiceStates:{cache:voiceStates},members:{cache:new Map([[guest,member]])}},
+  }) as unknown as ChatInputCommandInteraction;
+  for(const action of ["skip","stop","transfer-host"] as const){
+    const before=music.captureGuard(action);
+    expect(before).toEqual({expected:token});
+    await Promise.resolve(); // Discord defer yields while playback advances or is replaced.
+    token=Symbol();
+    const stale=await music.run(interaction(action),scope,control,before);
+    expect(stale.visible).toBe(false);
+    expect(stale.content).toContain("Playback changed");
+  }
+  expect(actions).toEqual([]);
+  const current=music.captureGuard("skip");
+  expect((await music.run(interaction("skip"),scope,control,current)).visible).toBe(true);
+  expect(actions).toEqual(["skip"]);
+});
