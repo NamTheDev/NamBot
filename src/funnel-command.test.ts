@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createFunnelControl, funnelCommand } from "./funnel-command";
+import { createFunnelControl } from "./funnel-command";
 const keep="test.tail123.ts.net:10000";
 const config=(isPublic:boolean, proxy="http://127.0.0.1:5820") => JSON.stringify({
   TCP:{10000:{HTTPS:true},8445:{HTTPS:true}},
@@ -28,5 +28,4 @@ test("rejects unapproved services, drift and unverified changes",async()=>{
   expect(changes).toBe(0);
   const stuck=createFunnelControl(async()=>config(true),async()=> "");
   expect(await stuck("toggle","keep")).toContain("Couldn’t verify");
-  expect(funnelCommand.toJSON().options?.map(x=>x.name)).toEqual(["list","toggle"]);
 });

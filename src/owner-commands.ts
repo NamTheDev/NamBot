@@ -1,26 +1,20 @@
 import {ActionRowBuilder,ApplicationIntegrationType,ButtonBuilder,ButtonStyle,InteractionContextType,MessageFlags,SlashCommandBuilder,type InteractionReplyOptions} from "discord.js";
 
-export const sensitiveGuildCommands = ["host-status","mc","firefox","funnel","update-system","keep-code"] as const;
-export const staleGlobalCommands = new Set<string>([...sensitiveGuildCommands,"update-server","ephemeral","music"]);
-export const isSensitiveGuildCommand=(name:string)=>sensitiveGuildCommands.some(command=>command===name);
-
-export const privateOwnerCommand = new SlashCommandBuilder()
-  .setName("owner")
-  .setDescription("Open a private menu")
+const formerControls = new Set(["host-status","mc","firefox","funnel","update-system","update-server"]);
+export const isFormerOwnerCommand=(name:string)=>formerControls.has(name);
+export const staleGlobalCommands = new Set([...formerControls,"keep-code","ephemeral","music"]);
+const ownerCommand = () => new SlashCommandBuilder().setName("owner").setDescription("Open a private menu");
+export const guildOwnerCommand = ownerCommand().setDefaultMemberPermissions(0n);
+export const privateOwnerCommand = ownerCommand()
   .setIntegrationTypes(ApplicationIntegrationType.UserInstall)
   .setContexts(InteractionContextType.BotDM,InteractionContextType.PrivateChannel);
 
-export const hostStatusCommand = new SlashCommandBuilder()
-  .setName("host-status").setDescription("Check private homeserver and container status");
-export const minecraftToggleCommand = new SlashCommandBuilder()
-  .setName("mc").setDescription("Start Minecraft if stopped, or gracefully stop it if running");
-
-export function restrictedGuildPayload<T extends {name:string}>(payload:T){
-  return {...payload,default_member_permissions:"0"};
-}
-
-const HOST = "owner:host";
-const MINECRAFT = "owner:mc";
+const buttons = [
+  [["host","Host status"],["mc","Toggle Minecraft"],["firefox","Toggle Firefox"]],
+  [["funnel-list","List public links"],["funnel-toggle","Toggle Keep public link"]],
+  [["update","Update & reboot"]],
+] as const;
+type Operation = typeof buttons[number][number][0];
 export const isOwnerControl=(id:string)=>id.startsWith("owner:");
 
 interface AccessContext {
@@ -29,59 +23,63 @@ interface AccessContext {
   context:InteractionContextType|null;
   authorizingIntegrationOwners:Partial<Record<ApplicationIntegrationType,string>>;
 }
+type MenuContext = AccessContext & {commandGuildId:string|null};
 
-export function guildOwner(i:AccessContext&{commandGuildId:string|null},owner:string,guild:string){
-  return i.user.id===owner && i.guildId===guild && i.commandGuildId===guild &&
-    i.context===InteractionContextType.Guild && i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===guild;
-}
-export function personalOwner(i:AccessContext,owner:string){
-  return i.user.id===owner && i.guildId===null &&
+export function ownerAccess(i:AccessContext,owner:string,guild:string) {
+  if(i.user.id!==owner) return false;
+  if(i.context===InteractionContextType.Guild) {
+    return i.guildId===guild && i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===guild;
+  }
+  return i.guildId===null &&
     (i.context===InteractionContextType.BotDM || i.context===InteractionContextType.PrivateChannel) &&
     i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall]===owner;
 }
 
 export const privateReply=(content:string)=>({content,flags:MessageFlags.Ephemeral as const,allowedMentions:{parse:[] as []}});
 
-export async function replyOwnerMenu(i:AccessContext&{reply:(options:InteractionReplyOptions)=>Promise<unknown>},owner:string){
-  if(!personalOwner(i,owner)){await i.reply(privateReply("Not authorized."));return;}
-  const actions=new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(HOST).setLabel("Host status").setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(MINECRAFT).setLabel("Toggle Minecraft").setStyle(ButtonStyle.Secondary),
-  );
-  await i.reply({...privateReply("Private owner controls"),components:[actions]});
-}
-
-type Operation = "host-status"|"mc";
 export interface OperationInteraction {
   reply:(options:InteractionReplyOptions)=>Promise<unknown>;
   deferReply:(options:{flags:MessageFlags.Ephemeral})=>Promise<unknown>;
   editReply:(options:{content:string;allowedMentions:{parse:[]}})=>Promise<unknown>;
   followUp:(options:InteractionReplyOptions)=>Promise<unknown>;
 }
-export interface Operations {
-  host:()=>Promise<string>;
-  toggleMinecraft:()=>Promise<string>;
-  wait:(op:Operation)=>number;
-}
+export type Operations = Partial<Record<Operation,(i:OperationInteraction)=>Promise<void>>>;
 
-export async function replyOwnerOperation(i:OperationInteraction,op:Operation,ops:Operations){
-  const wait=ops.wait(op);
-  if(wait>0){await i.reply(privateReply("Please wait "+Math.ceil(wait/1000)+" seconds before trying again."));return;}
-  await i.deferReply({flags:MessageFlags.Ephemeral});
-  let parts:string[];
-  try {
-    const body=await (op==="host-status"?ops.host():ops.toggleMinecraft());
-    parts=body.match(/[\s\S]{1,1900}/g)??["No data."];
-  } catch {
-    parts=["Command failed. Check the server locally before retrying."];
+export async function replyOwnerMenu(i:MenuContext&Pick<OperationInteraction,"reply">,owner:string,guild:string,ops:Operations){
+  if(!ownerAccess(i,owner,guild)||i.commandGuildId!==i.guildId){
+    await i.reply(privateReply("Not authorized."));return;
   }
-  await i.editReply({content:parts[0]!,allowedMentions:{parse:[]}});
-  for(const part of parts.slice(1))await i.followUp(privateReply(part));
+  const components=buttons.flatMap(group=>{
+    const available=group.filter(([action])=>ops[action]);
+    return available.length?[new ActionRowBuilder<ButtonBuilder>().addComponents(available.map(([action,label])=>
+      new ButtonBuilder().setCustomId("owner:"+action).setLabel(label)
+        .setStyle(action==="update"?ButtonStyle.Danger:ButtonStyle.Secondary)))]:[];
+  });
+  await i.reply({...privateReply("Private owner controls"),components});
 }
 
-export async function replyOwnerControl(i:OperationInteraction&AccessContext&{customId:string},owner:string,ops:Operations){
-  if(!personalOwner(i,owner)){await i.reply(privateReply("Not authorized."));return;}
-  const op=i.customId===HOST?"host-status":i.customId===MINECRAFT?"mc":null;
-  if(!op){await i.reply(privateReply("Unknown control. Reopen the private menu."));return;}
-  await replyOwnerOperation(i,op,ops);
+export function privateOperation(run:()=>Promise<string>,wait:()=>number=()=>0) {
+  let busy=false;
+  return async (i:OperationInteraction)=>{
+    if(busy){await i.reply(privateReply("This operation is already in progress."));return;}
+    const retry=wait();
+    if(retry>0){await i.reply(privateReply("Please wait "+Math.ceil(retry/1000)+" seconds before trying again."));return;}
+    busy=true;
+    try {
+      await i.deferReply({flags:MessageFlags.Ephemeral});
+      let parts:string[];
+      try {parts=(await run()).match(/[\s\S]{1,1900}/g)??["No data."];}
+      catch {parts=["Command failed. Check the server locally before retrying."];}
+      await i.editReply({content:parts[0]!,allowedMentions:{parse:[]}});
+      for(const part of parts.slice(1)) await i.followUp(privateReply(part));
+    } finally {busy=false;}
+  };
+}
+
+export async function replyOwnerControl(i:OperationInteraction&AccessContext&{customId:string},owner:string,guild:string,ops:Operations){
+  if(!ownerAccess(i,owner,guild)){await i.reply(privateReply("Not authorized."));return;}
+  const action=buttons.flat().find(([id])=>i.customId==="owner:"+id)?.[0];
+  const run=action?ops[action]:undefined;
+  if(!run){await i.reply(privateReply("Control unavailable. Reopen the private menu."));return;}
+  await run(i);
 }

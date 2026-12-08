@@ -1,8 +1,8 @@
-import { guildOwner, hostStatusCommand, isOwnerControl, isSensitiveGuildCommand, minecraftToggleCommand, privateOwnerCommand, privateReply, replyOwnerControl, replyOwnerMenu, replyOwnerOperation, restrictedGuildPayload, staleGlobalCommands } from "./owner-commands";
-import { createFunnelControl, funnelCommand } from "./funnel-command";
-import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate, updateCommand } from "./update-server";
+import { guildOwnerCommand, isFormerOwnerCommand, isOwnerControl, ownerAccess, privateOperation, privateOwnerCommand, privateReply, replyOwnerControl, replyOwnerMenu, staleGlobalCommands, type OperationInteraction, type Operations } from "./owner-commands";
+import { createFunnelControl } from "./funnel-command";
+import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
-import { firefoxCommand, firefoxTogglePath, replyFirefox } from "./firefox-command";
+import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { MusicCommands, musicCommand } from "./music-command";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
@@ -16,12 +16,10 @@ import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "help" | "minecraft" | "bot";
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSigningKeyFile } = await loadConfig();
-const keepAccess: KeepCodeAccess | null = keepSigningKeyFile
-  ? {guildId: guild, ownerId: owner, file: keepSigningKeyFile}
-  : null;
+const keepAccess: KeepCodeAccess | null = keepSigningKeyFile ? {guildId:guild,ownerId:owner,file:keepSigningKeyFile} : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
-const firefox = {guildId:guild,ownerId:owner,path:firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH)};
+const firefoxPath=firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH);
 const funnel = createFunnelControl();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const commands = [
@@ -85,9 +83,9 @@ client.once(Events.ClientReady, async c=>{
     } catch { log("warn","owner_menu_registration_failed"); }
     const target = await c.guilds.fetch(guild);
     if (global) {
-      for (const command of await target.commands.fetch()) if (command[1].name === "ephemeral" || command[1].name === "owner" || commands.some(x=>x.name===command[1].name)) await command[1].delete();
+      for (const command of await target.commands.fetch()) if (command[1].name === "ephemeral" || commands.some(x=>x.name===command[1].name)) await command[1].delete();
     } else {
-      for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral" || command.name === "owner") await command.delete();
+      for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
       for (const command of commands) {
         const {integration_types, contexts, ...local} = command.toJSON();
         await target.commands.create(local);
@@ -95,33 +93,19 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
-    const protectedCommands = [hostStatusCommand, minecraftToggleCommand, funnelCommand,
-      ...(keepAccess ? [keepCodeCommand] : []), ...(firefox.path ? [firefoxCommand] : [])];
-    if (updateChannelId) {
-      try { await updateChannel(); protectedCommands.push(updateCommand); }
-      catch { log("warn","server_update_channel_unavailable"); }
-    }
-    for (const command of protectedCommands) {
-      try { await target.commands.create(restrictedGuildPayload(command.toJSON())); }
-      catch { log("warn","protected_registration_failed",{command:command.name}); }
-    }
-    const enabled = new Set(protectedCommands.map(c=>c.name));
+    await target.commands.create(guildOwnerCommand.toJSON());
+    if (keepAccess) await target.commands.create({...keepCodeCommand.toJSON(),default_member_permissions:"0"});
     for (const [, command] of await target.commands.fetch()) {
-      if ((isSensitiveGuildCommand(command.name) && !enabled.has(command.name)) || command.name==="update-server") await command.delete();
+      if (isFormerOwnerCommand(command.name) || (command.name==="keep-code" && !keepAccess)) await command.delete();
     }
-    log("info","protected_registration_complete");
+    log("info","owner_guild_menu_registered");
     void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/host-status** — Private host resources and Docker inventory.\n**/mc** — Toggle Minecraft."
-  + "\n**/music** — Play local Jellyfin tracks in the configured server."
-  + "\n**/funnel** — List or toggle the approved public route."
-  + (firefox.path ? "\n**/firefox** — Toggle private Firefox." : "")
-  + (keepAccess ? "\n**/keep-code** — Get a single-use Keep workspace creation code." : "")
-  + (updateChannelId ? "\n**/update-system** — Update the homeserver and schedule a reboot." : "");
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -133,7 +117,39 @@ async function combinedStatus() {
   return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
 }
 const cooldowns = new Cooldowns();
-const ownerOperations = {host:combinedStatus,toggleMinecraft,wait:(op:"host-status"|"mc")=>cooldowns.take(op==="host-status"?"status":"mc")};
+async function updateFromOwner(i:OperationInteraction) {
+  await i.deferReply({flags:MessageFlags.Ephemeral});
+  let announced=false;
+  try {
+    const channel=await updateChannel();
+    await i.editReply({content:"Update requested. Status will appear in the server-log channel.",allowedMentions:noticeMentions});
+    await runServerUpdate({
+      confirmed:true,
+      report:async message => {if(!announced) await i.followUp(privateReply(message));},
+      announceStatus:async message => {
+        await channel.send({content:formatSystemOperation(message),allowedMentions:noticeMentions});
+        announced=true;
+      },
+      announceReboot:async () => {
+        await channel.send({
+          content:formatSystemOperation("rebooting server\nDocker and Arch Linux update steps finished. The reboot will be scheduled for one minute from now."),
+          allowedMentions:noticeMentions,
+        });
+      },
+    });
+  } catch {
+    log("warn","homeserver_control_failed");
+    await i.editReply({content:"The homeserver command couldn’t finish. Check server status before retrying.",allowedMentions:noticeMentions}).catch(()=>{});
+  }
+}
+const ownerOperations: Operations={
+  host:privateOperation(combinedStatus,()=>cooldowns.take("status")),
+  mc:privateOperation(toggleMinecraft,()=>cooldowns.take("mc")),
+  "funnel-list":privateOperation(()=>funnel("list")),
+  "funnel-toggle":privateOperation(()=>funnel("toggle","keep"),()=>cooldowns.take("funnel-toggle")),
+  ...(firefoxPath?{firefox:privateOperation(()=>togglePrivateFirefox(firefoxPath),()=>cooldowns.take("firefox"))}:{}),
+  ...(updateChannelId?{update:updateFromOwner}:{}),
+};
 const mentions = {parse: [] as []};
 const reveals = new RevealStore();
 const cleanup = setInterval(()=>reveals.cleanup(),60000);
@@ -141,74 +157,26 @@ cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if (!i.isChatInputCommand() && !i.isButton()) return;
   if (i.isButton() && isOwnerControl(i.customId)) {
-    try { await replyOwnerControl(i,owner,ownerOperations); }
+    try { await replyOwnerControl(i,owner,guild,ownerOperations); }
     catch { log("warn","owner_control_reply_failed"); }
     return;
   }
   if (i.isChatInputCommand() && i.commandName === "owner") {
-    try { await replyOwnerMenu(i,owner); }
+    try { await replyOwnerMenu(i,owner,guild,ownerOperations); }
     catch { log("warn","owner_menu_reply_failed"); }
     return;
   }
-  if (i.isChatInputCommand() && isSensitiveGuildCommand(i.commandName) && !guildOwner(i,owner,guild)) {
-    await i.reply(privateReply("Not authorized.")).catch(()=>{});
-    return;
-  }
-  if (i.isChatInputCommand() && (i.commandName === "host-status" || i.commandName === "mc")) {
-    try { await replyOwnerOperation(i,i.commandName,ownerOperations); }
-    catch { log("warn","owner_operation_reply_failed"); }
-    return;
-  }
-  if (i.isChatInputCommand() && (i.commandName === "funnel" || i.commandName === "update-system")) {
-    if (i.commandName === "update-system") {
-      // Old Discord clients may still submit the retired boolean. Never treat it as direct invocation.
-      if (i.options.data.length !== 0) {
-        await i.reply({content:"No changes made. Reopen /update-system and run it without options.",flags:MessageFlags.Ephemeral,allowedMentions:noticeMentions}).catch(()=>{});
-        return;
-      }
-      let announced = false;
-      try {
-        await i.reply(privateReply("Update requested. Status will appear in the server-log channel."));
-        const channel = await updateChannel();
-        await runServerUpdate({
-          confirmed:true,
-          report:async message => { if (!announced) await i.followUp(privateReply(message)); },
-          announceStatus:async message => {
-            await channel.send({content:formatSystemOperation(message),allowedMentions:noticeMentions});
-            announced=true;
-          },
-          announceReboot:async () => {
-            await channel.send({
-              content:formatSystemOperation("rebooting server\nDocker and Arch Linux update steps finished. The reboot will be scheduled for one minute from now."),
-              allowedMentions:noticeMentions,
-            });
-          },
-        });
-      } catch {
-        log("warn","homeserver_control_failed");
-        if (i.replied) await i.followUp(privateReply("The homeserver command couldn’t finish. Check server status before retrying.")).catch(()=>{});
-      }
+  if (i.isChatInputCommand() && i.commandName === "keep-code") {
+    if (i.commandGuildId!==guild || i.guildId!==guild || !ownerAccess(i,owner,guild)) {
+      await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
     }
-    try {
-      await i.deferReply({flags:MessageFlags.Ephemeral});
-      const sub = i.options.getSubcommand();
-      if (sub !== "list" && sub !== "toggle") return;
-      await i.editReply({content:await funnel(sub,i.options.getString("service")??undefined),allowedMentions:noticeMentions});
-    } catch {
-      log("warn","homeserver_control_failed");
-      if (i.deferred) await i.editReply({content:"The homeserver command couldn’t finish. Check server status before retrying.",allowedMentions:noticeMentions}).catch(()=>{});
-    }
+    try { await replyKeepCode(i,keepAccess); }
+    catch { log("warn","keep_code_reply_failed"); }
     return;
   }
-  if (i.isChatInputCommand() && i.commandName === "firefox") {
-    try { await replyFirefox(i, firefox); }
-    catch { log("warn", "firefox_reply_failed"); }
-    return;
-  }
-  if (i.isChatInputCommand() && i.commandName === "keep-code") {
-    try { await replyKeepCode(i, keepAccess); }
-    catch { log("warn", "keep_code_reply_failed"); }
+  if (i.isChatInputCommand() && isFormerOwnerCommand(i.commandName)) {
+    await i.reply(privateReply("This command moved to /owner.")).catch(()=>{});
     return;
   }
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
@@ -247,7 +215,7 @@ client.on(Events.InteractionCreate, async i=>{
       return;
     }
     const kind = (i.commandName==="status" ? i.options.getSubcommand() : i.commandName) as CommandKind;
-    if (!["help","minecraft","bot"].includes(kind)) { await i.editReply(i.guildId===guild ? "Use /host-status for homeserver details." : "Use /owner in a DM for homeserver details."); return; }
+    if (!["help","minecraft","bot"].includes(kind)) { await i.editReply("Use /owner for private homeserver details."); return; }
     command = i.commandName === "status" ? "status " + kind : i.commandName;
     log("info", "command_started", {command});
     const result = kind==="help" ? help+(i.guildId===guild ? privateGuildHelp : "\nOpen /owner in a DM with your User Install for your private controls.") : kind==="minecraft" ? await minecraftStatus() : botStatus();
