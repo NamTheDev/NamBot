@@ -88,7 +88,7 @@ The configured owner runs normal music commands in the configured Discord server
 
 - `/music dashboard`: Open a private native Discord panel for available music actions. The panel expires after five minutes and belongs to the person who opened it. Existing slash commands remain available. Only the owner can use ordinary playback controls; a transferred host can open their own panel for voice settings and transfer.
 
-Play and queue confirmations show the track title and available artist, album, duration and track metadata in an embed. The bot attaches approved local artwork if found. Search and Queue show the matching or upcoming tracks in an embed. Successful public actions post one message to the invoking regular guild text channel and clear the private loading response. Voice settings and Usage never post publicly.
+Play and queue confirmations show the track title and available artist, album, duration and track metadata in an embed. The bot attaches approved local artwork if found. Search and Queue use inline fields for matching or upcoming tracks; the current track in Queue stays full width. Successful public actions post one message to the invoking regular guild text channel and clear the private loading response. Voice settings and Usage never post publicly.
 
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the current playback host leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
