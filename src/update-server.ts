@@ -221,3 +221,9 @@ export function createServerUpdater(
 }
 
 export const runServerUpdate = createServerUpdater(runWorker, startupNotice, shutdownScheduled);
+
+export function formatBootSummary(uptimeSeconds: number): string {
+  const mins = Math.floor(uptimeSeconds / 60);
+  const elapsed = mins < 1 ? "under a minute" : mins + " min";
+  return "Server is updated. NamBot is back online. Server uptime: " + elapsed + ".";
+}
