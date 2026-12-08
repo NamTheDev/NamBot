@@ -28,19 +28,19 @@ test("only the configured owner and guild install can autocomplete; negative rou
   expect(calls).toBe(0);
 });
 
-test("dispatch limits music to play/search and rules to same-channel remove/toggle",()=>{
+test("dispatch limits music to play and rules to same-channel remove/toggle",()=>{
   const calls:string[]=[];
   const source={
     music:(q:string)=>{calls.push("music:"+q);return [{name:"Some song",value:"opaque-id"}];},
     autoresponse:(c:string,q:string)=>{calls.push("rule:"+c+":"+q);return [{name:"Some trigger",value:"some-trigger"}];},
   };
   expect(commandChoices(input(),"owner","guild",source)).toEqual([{name:"Some song",value:"opaque-id"}]);
-  expect(commandChoices(input({action:"search"}),"owner","guild",source)).toHaveLength(1);
+  expect(commandChoices(input({action:"search"}),"owner","guild",source)).toEqual([]);
   expect(commandChoices(input({action:"skip"}),"owner","guild",source)).toEqual([]);
   expect(commandChoices(input({field:"another"}),"owner","guild",source)).toEqual([]);
   const rule={command:"autoresponse",field:"trigger",channel:"rules-channel"};
   expect(commandChoices(input({...rule,action:"remove"}),"owner","guild",source)).toEqual([{name:"Some trigger",value:"some-trigger"}]);
   expect(commandChoices(input({...rule,action:"toggle"}),"owner","guild",source)).toHaveLength(1);
   expect(commandChoices(input({...rule,action:"create"}),"owner","guild",source)).toEqual([]);
-  expect(calls).toEqual(["music:som","music:som","rule:rules-channel:som","rule:rules-channel:som"]);
+  expect(calls).toEqual(["music:som","rule:rules-channel:som","rule:rules-channel:som"]);
 });

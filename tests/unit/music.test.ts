@@ -116,9 +116,8 @@ test("music enqueues in the current voice channel without binding notification t
   expect(play.content).not.toContain(root);
   expect((await music.run(command("play","text-b"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
   expect(joined).toEqual(["active-voice","active-voice"]);
-  expect((await music.run(command("search"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
+  expect((await music.run(command("search"),{owner:"owner",guild:"guild"},control)).visible).toBe(false);
   expect((await music.run(command("queue"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
-  expect((await music.run(command("search","text-a","missing"),{owner:"owner",guild:"guild"},control)).visible).toBe(false);
   expect((await music.run(command("play"),{owner:"owner",guild:"other-guild"},control)).visible).toBe(false);
 });
 
@@ -328,4 +327,49 @@ test("grouped slash actions pass the exact selected voice mode to shared control
     expect(await music.run(interaction,scope,control)).toEqual({content:"Private",visible:false});
   }
   expect(seen).toEqual(["opt-in","opt-out","status","usage"].map(mode=>({mode,actor:owner})));
+});
+
+test("slash search has no query option, while slash play keeps autocomplete",()=>{
+  const options=musicCommand.toJSON().options??[];
+  const byName=(name:string)=>options.find(option=>option.name===name);
+  expect(byName("search")).toMatchObject({type:ApplicationCommandOptionType.Subcommand});
+  expect((byName("search") as {options?:unknown[]}).options??[]).toEqual([]);
+  expect(byName("play")).toMatchObject({options:[{name:"query",autocomplete:true}]});
+});
+
+test("adding an album track never starts playback and requires the same active queue guard and voice room",async()=>{
+  await track("Artist/Album/00 - Chosen Song.m4a");
+  const music=new MusicCommands(root);
+  const owner="111111111111111111", scope={owner,guild:"guild"};
+  let voiceId="active";
+  const i={
+    inCachedGuild:()=>true,isChatInputCommand:()=>false,context:InteractionContextType.Guild,
+    guildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id:owner},
+    authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
+    guild:{voiceStates:{cache:{get:()=>({channel:{type:ChannelType.GuildVoice,id:voiceId}})}}},
+  } as unknown as ChatInputCommandInteraction;
+  const [chosen]=await music.loadAlbums(i,scope);
+  expect(chosen?.title).toBe("Chosen Song");
+  let joined=0;
+  music.voice.enqueue=async()=>{joined++;return "started";};
+  expect(music.addAlbumTrack(i,scope,chosen!.id,undefined)).toEqual({
+    reply:{content:"Start music with /music play before adding to the queue.",visible:false},added:false,
+  });
+  expect(joined).toBe(0);
+  const session={channel:"active",track:{...chosen!,id:"000000000000"},ready:true,hostGuard:Symbol(),
+    connection:{state:{status:VoiceConnectionStatus.Ready},joinConfig:{channelId:"active"}},queue:[] as typeof chosen[]};
+  (music.voice as unknown as {session:typeof session}).session=session;
+  expect(music.addAlbumTrack(i,scope,chosen!.id,undefined).added).toBe(false);
+  const expected=music.albumQueueGuard(i,scope);
+  expect(expected).toBe(session.hostGuard);
+  voiceId="other";
+  expect(music.addAlbumTrack(i,scope,chosen!.id,expected).reply.content).toContain("Join the active");
+  voiceId="active";
+  expect(music.addAlbumTrack(i,scope,"000000000099",expected).added).toBe(false);
+  const result=music.addAlbumTrack(i,scope,chosen!.id,expected);
+  expect(result.added).toBe(true);
+  expect(result.reply.visible).toBe(false);
+  expect(result.reply.content).toContain("position 1");
+  expect(session.queue.map(item=>item?.id)).toEqual([chosen!.id]);
+  expect(joined).toBe(0);
 });
