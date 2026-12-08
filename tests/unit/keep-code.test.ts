@@ -1,7 +1,7 @@
 import {expect,test} from "bun:test";
 import {createHmac} from "node:crypto";
 import {MessageFlags,type InteractionReplyOptions} from "discord.js";
-import {keepCodeCommand,keepCodeText,replyKeepCode,issueKeepCode} from "./keep-code";
+import {keepCodeCommand,keepCodeText,replyKeepCode,issueKeepCode} from "../../src/keep-code";
 
 const access={guildId:"guild",ownerId:"owner",file:"/local/key"};
 const key="a".repeat(64);

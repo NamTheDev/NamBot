@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {RevealStore} from "./reveal";
+import {RevealStore} from "../../src/reveal";
 test("bound to user and channel; exact snapshot; single use",()=>{
  const s=new RevealStore();const parts=["one","two"];const k=s.add("title",parts,"c","u");parts[0]="changed";
  expect(s.take(k,"wrong","u")).toBeUndefined();expect(s.take(k,"c","wrong")).toBeUndefined();

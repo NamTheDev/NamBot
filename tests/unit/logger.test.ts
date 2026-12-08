@@ -2,7 +2,7 @@ import {test,expect} from "bun:test";
 import {mkdtempSync,readFileSync,statSync,rmSync,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {createLogger} from "./logger";
+import {createLogger} from "../../src/logger";
 test("JSONL, permissions, metadata filtering and rotation",()=>{
  const dir=mkdtempSync(join(tmpdir(),"nambot-"));try {
  const output={...console,log:()=>{},warn:()=>{},error:()=>{}};const log=createLogger(dir,1,output);

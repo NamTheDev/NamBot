@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { deliverMaintenanceNotice, makeMaintenanceNotice } from "./maintenance-notice";
+import { deliverMaintenanceNotice, makeMaintenanceNotice } from "../../src/maintenance-notice";
 
 const makeNotice = (input: string[]) => makeMaintenanceNotice(input, 90123);
 const args = ["meditord", "removed", "retire-meditord-20261207"];

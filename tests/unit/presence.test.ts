@@ -1,6 +1,6 @@
 import {test,expect,spyOn} from "bun:test";
 import {ActivityType} from "discord.js";
-import {codeSnippets,codePresence,nextActivity} from "./presence";
+import {codeSnippets,codePresence,nextActivity} from "../../src/presence";
 
 test("startup and unknown previous text can draw any roster entry",()=>{
   const random=spyOn(Math,"random");

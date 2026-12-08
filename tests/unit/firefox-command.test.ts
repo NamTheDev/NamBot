@@ -1,5 +1,5 @@
 import {expect,test} from "bun:test";
-import {firefoxTogglePath,togglePrivateFirefox} from "./firefox-command";
+import {firefoxTogglePath,togglePrivateFirefox} from "../../src/firefox-command";
 
 test("requires an opt-in absolute helper path and runs only that fixed helper",async()=>{
   const path="/private/firefox-toggle";

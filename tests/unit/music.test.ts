@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findTracks, MusicLibrary, scanMusic, validateTrack } from "./music-library";
-import { musicCommand } from "./music-command";
-import { ffmpegArgs, MusicVoice } from "./music-voice";
+import { findTracks, MusicLibrary, scanMusic, validateTrack } from "../../src/music-library";
+import { musicCommand } from "../../src/music-command";
+import { ffmpegArgs, MusicVoice } from "../../src/music-voice";
 
 let folder: string;
 let root: string;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ActionRowBuilder, ButtonBuilder } from "discord.js";
-import { isTicTacToeButton, newGame, play, ticTacToeCommand, TicTacToeCommands, type Game } from "./tictactoe-command";
-import Rule from "./bend/tictactoe/Rule.mjs";
+import { isTicTacToeButton, newGame, play, ticTacToeCommand, TicTacToeCommands, type Game } from "../../src/tictactoe-command";
+import Rule from "../../src/bend/tictactoe/Rule.mjs";
 
 const owner = {id: "owner", bot: false};
 const friend = {id: "friend", bot: false};

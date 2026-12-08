@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createFunnelControl } from "./funnel-command";
+import { createFunnelControl } from "../../src/funnel-command";
 const keep="test.tail123.ts.net:10000";
 const config=(isPublic:boolean, proxy="http://127.0.0.1:5820") => JSON.stringify({
   TCP:{10000:{HTTPS:true},8445:{HTTPS:true}},

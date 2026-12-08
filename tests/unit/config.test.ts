@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseConfig } from "./config";
+import { parseConfig } from "../../src/config";
 const valid = {OWNER_ID:"223456789012345678",GUILD_ID:"323456789012345678"};
 test("valid IDs retain full precision",()=>expect(parseConfig(valid)).toEqual(valid));
 test("reject missing or numeric IDs",()=>{

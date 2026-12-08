@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {createMinecraftToggle,dockerStatus,minecraftStatus} from "./docker";
+import {createMinecraftToggle,dockerStatus,minecraftStatus} from "../../src/docker";
 function fake(...answers:string[]) {
  const calls:string[][]=[];return {calls,exec:async (...args:string[])=>{calls.push(args);if(!answers.length)throw Error("unexpected call");return answers.shift()!;}};
 }
