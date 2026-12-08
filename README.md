@@ -25,7 +25,7 @@ All command replies are private. Only `/status minecraft` and `/status bot` offe
 
 Only the exact configured owner can execute commands; Administrator does not bypass that check. In the configured guild, use `/owner` from the Guild Install. In a bot DM or a private channel that supports personal apps, use `/owner` from your own User Install. The bot rechecks the user ID and the authorizing installation on every click. The guild menu defaults disabled for regular members. Discord may still show its name to Administrators; if the configured owner is not an Administrator, an authorized server manager can grant access under **Server Settings → Integrations → NamBot**.
 
-The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when configured), **List public links**, **Toggle Keep public link**, and **Update & reboot** (when configured). Every result is private and has no Reveal. Keep’s workspace creation command stays separate as `/keep-code` in the configured guild. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is root-equivalent.
+The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when configured), **List public links** (read-only), and **Update & reboot** (when configured). Every result is private and has no Reveal. Keep’s workspace creation command stays separate as `/keep-code` in the configured guild. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is root-equivalent.
 
 ## Presence
 
