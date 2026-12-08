@@ -1,4 +1,5 @@
-export const activities2026 = [
+// Edit this local roster to change NamBot’s rotating Discord status.
+export const activities = [
   "Punch and his plush",
   "Fruit Love Island",
   "12 tonnes of KitKat",
@@ -9,11 +10,6 @@ export const activities2026 = [
   "Black cat clapping",
   "When you got two apples",
   "Third number unlocked",
-] as const;
-
-export const activities = [
-  ...activities2026,
-  // Legacy entries are not part of the 2026 group.
   "Erm, what the sigma?",
   "Imagine if Ninja got a low taper fade",
   "Brother, ew!",
@@ -105,7 +101,12 @@ export const activities = [
   "Reality is often disappointing",
   "My goals are beyond your understanding"
 ] as const;
+const activityIndexes = new Map<string, number>(activities.map((text, index) => [text, index]));
+
 export function nextActivity(previous?: string) {
-  const choices = activities.filter(x=>x!==previous);
-  return choices[Math.floor(Math.random()*choices.length)]!;
+  const previousIndex = previous === undefined ? undefined : activityIndexes.get(previous);
+  const eligibleCount = activities.length - (previousIndex === undefined ? 0 : 1);
+  const rank = Math.floor(Math.random() * eligibleCount);
+  // Skip the previous slot without copying the roster or rerolling.
+  return activities[previousIndex !== undefined && rank >= previousIndex ? rank + 1 : rank]!;
 }

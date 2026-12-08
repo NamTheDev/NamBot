@@ -1,6 +1,6 @@
-# NamBot status sources
+# Archived NamBot status research
 
-The ten 2026 entries below each have a standalone meme-database entry and evidence dated in 2026 for the named meme, source clip, or early meme posts. The evidence date is not a claim that no older example exists. The 90 legacy entries are separate, unchanged, and not claimed to be from 2026. NamBot does not fetch these links at runtime.
+Historical reference only. The table records the earlier 2026 research project; it is not a rule for adding quotes or a list of current requirements. [The text roster](../src/presence.ts) is the only source of status text. NamBot and CI do not read this archive.
 
 - [Lessons in Meme Culture on Wikitubia / Fandom](https://youtube.fandom.com/wiki/Lessons_in_Meme_Culture) is the creator reference, not the source of record for individual meme origins.
 - [Lessons in Meme Culture on YouTube](https://www.youtube.com/@LIMC/videos) is a useful coverage cross-check, not a substitute for origin evidence.
@@ -25,5 +25,3 @@ The ten 2026 entries below each have a standalone meme-database entry and eviden
 - **Wawario & Wawaluigi:** [A 2017 post names both characters](https://knowyourmeme.com/memes/wawario-and-wawaluigi); their familiar designs circulated in 2024.
 - **Scientists reveal the hi:** [The exact “hi” variant dates to May 2026](https://knowyourmeme.com/memes/scientists-reveal-the-hi), but its parent “reveal the secret” template was circulating in 2025. Omitted to keep the 2026 batch strict.
 - **Four iced teas, please:** the same JoJo joke had a [December 2015 archive entry](https://knowyourmeme.com/photos/1058348-jojos-bizarre-adventure); the 2026 edits and a later explainer did not start it.
-
-For additions to the 2026 group, require a dedicated entry and a dated origin reference. Verify the underlying meme rather than relying on the date of an explainer. Avoid duplicate or long labels.
