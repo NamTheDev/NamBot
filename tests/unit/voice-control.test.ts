@@ -1,5 +1,5 @@
 import { expect,test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChannelType } from "discord.js";
@@ -22,16 +22,18 @@ test("direct voice is default-off and only the private state controls restarts",
   const dir=mkdtempSync(join(tmpdir(),"nambot-voice-control-test-"));
   try{
     const file=join(dir,"voice-control");
-    const setting=voiceControlPreference(file);
+    const setting=voiceControlPreference(file,"configured-owner");
     expect(setting.enabled()).toBe(false);
     expect(setting.setEnabled(true)).toBe(true);
     expect(statSync(file).mode&0o777).toBe(0o600);
-    expect(voiceControlPreference(file).enabled()).toBe(true);
+    expect(voiceControlPreference(file,"configured-owner").enabled()).toBe(true);
+    expect(voiceControlPreference(file,"different-owner").enabled()).toBe(false);
+    expect(readFileSync(file,"utf8")).not.toContain("configured-owner");
     expect(setting.setEnabled(false)).toBe(true);
     expect(setting.enabled()).toBe(false);
-    expect(voiceControlPreference(file).enabled()).toBe(false);
+    expect(voiceControlPreference(file,"configured-owner").enabled()).toBe(false);
     writeFileSync(file,"invalid\n");
-    expect(voiceControlPreference(file).enabled()).toBe(false);
+    expect(voiceControlPreference(file,"configured-owner").enabled()).toBe(false);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
