@@ -245,3 +245,40 @@ test("slash actions retain pre-defer track and session guards, even when playbac
   expect((await music.run(interaction("skip"),scope,control,current)).visible).toBe(true);
   expect(actions).toEqual(["skip"]);
 });
+
+
+test("slash and dashboard Play do not join a voice channel abandoned while checking permissions",async()=>{
+  await track("Artist/Album/00 - My Song.m4a");
+  const music=new MusicCommands(root);
+  const owner="111111111111111111", scope={owner,guild:"guild"};
+  const control={available:true,enabled:true,configure:()=>({content:"Ready",visible:true})};
+  const channel=(id:string)=>({id,type:ChannelType.GuildVoice,permissionsFor:()=>({has:()=>true})});
+  let requesterRoom:string|undefined;
+  let nextRoom:string|undefined;
+  const joined:string[]=[];
+  music.voice.enqueue=async vc=>{joined.push(vc.id);return "started";};
+  const interaction=(slash:boolean)=>({
+    inCachedGuild:()=>true,isChatInputCommand:()=>slash,context:InteractionContextType.Guild,
+    guildId:"guild",commandGuildId:"guild",channelId:"text",channel:{id:"text",guildId:"guild",type:ChannelType.GuildText},
+    authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},user:{id:owner},
+    options:{getSubcommand:()=>"play",getString:()=>"my song"},
+    guild:{
+      voiceStates:{cache:{get:()=>requesterRoom?{channel:channel(requesterRoom)}:undefined}},
+      members:{fetchMe:async()=>{await Promise.resolve();requesterRoom=nextRoom;return {id:"bot"};}},
+    },
+  }) as unknown as ChatInputCommandInteraction;
+  requesterRoom="initial";
+  nextRoom="moved";
+  expect(await music.run(interaction(true),scope,control)).toEqual({
+    content:"Your voice channel changed. Run Play again.",visible:false,
+  });
+  requesterRoom="initial";
+  nextRoom=undefined;
+  expect(await music.execute(interaction(false),scope,control,{action:"play",query:"my song"})).toEqual({
+    content:"Your voice channel changed. Run Play again.",visible:false,
+  });
+  expect(joined).toEqual([]);
+  requesterRoom=nextRoom="stayed";
+  expect((await music.run(interaction(true),scope,control)).visible).toBe(true);
+  expect(joined).toEqual(["stayed"]);
+});
