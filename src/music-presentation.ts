@@ -44,8 +44,8 @@ function numeric(value: number | undefined, min: number, max: number) {
 function opaqueId(track: Track) {
   return /^[a-f0-9]{12}$/.test(track.id) ? track.id : "";
 }
-function compact(track: Track): string {
-  return [display(track.artist, 120), display(track.album, 120), minutes(track.durationSeconds)].filter(Boolean).join(" · ");
+function compact(track: Track, separator = " · "): string {
+  return [display(track.artist, 120), display(track.album, 120), minutes(track.durationSeconds)].filter(Boolean).join(separator);
 }
 
 async function decodeCover(file: string, input: string, decoder?: string): Promise<Buffer | undefined> {
@@ -133,13 +133,14 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     const fields: NonNullable<APIEmbed["fields"]> = [];
     if (action === "queue" && options.current) {
       const current = options.current;
-      fields.push({ name: "Now playing", value: [title(current), compact(current)].filter(Boolean).join("\n") });
+      fields.push({ name: "Now playing", value: [title(current), compact(current)].filter(Boolean).join("\n"), inline: false });
     }
     for (const [index, track] of tracks.slice(0, MAX_RESULTS).entries()) {
       const id = action === "search" ? opaqueId(track) : "";
       fields.push({
         name: (index + 1) + ". " + title(track),
-        value: [compact(track), id ? "Track ID: " + id : ""].filter(Boolean).join("\n") || "—",
+        value: [compact(track, "\n"), id ? "Track ID: " + "`" + id + "`" : ""].filter(Boolean).join("\n") || "—",
+        inline: true,
       });
     }
     const total = tracks.length;
@@ -147,7 +148,7 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     const count = total + " " + noun + (total > MAX_RESULTS ? " · showing first " + MAX_RESULTS : "");
     return { embeds: [{
       title: action === "queue" ? "Music queue" : "Music search results", color,
-      description: action === "search" ? count + "\nChoose a result in /music play, or use its track ID."
+      description: action === "search" ? count + "\nChoose a result in `/music play`, or use its track ID."
         : !options.current && !total ? "Nothing is playing or queued." : count,
       ...(fields.length ? { fields } : {}),
     }] };
