@@ -45,6 +45,10 @@ export function isMusicAction(value:string|null):value is MusicAction {
   return value!==null&&["search","play","queue","skip","stop","voice-control","transfer-host","dashboard"].includes(value);
 }
 
+export function isGuardedMusicAction(action:MusicAction):boolean{
+  return action==="skip"||action==="stop"||action==="transfer-host";
+}
+
 function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined{
   const action=i.options.getSubcommand(false);
   if(action==="play"||action==="search")return {action,query:i.options.getString("query",true)};
@@ -72,6 +76,10 @@ export class MusicCommands {
 
   guard(action:MusicAction){return this.voice.guard(action);}
 
+  captureGuard(action:MusicAction):Guarded|undefined{
+    return isGuardedMusicAction(action)?{expected:this.guard(action)}:undefined;
+  }
+
   may(i:MusicSurface,scope:MusicScope,action:MusicAction):boolean{
     if(!i.inCachedGuild()||i.guildId!==scope.guild||i.context!==InteractionContextType.Guild||
       i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]!==scope.guild||i.user.bot||
@@ -90,16 +98,16 @@ export class MusicCommands {
     return this.may(i,scope,"search")?musicChoices(tracks,query):[];
   }
 
-  async run(i:ChatInputCommandInteraction,scope:MusicScope,control:MusicControl):Promise<MusicReply>{
+  async run(i:ChatInputCommandInteraction,scope:MusicScope,control:MusicControl,guarded?:Guarded):Promise<MusicReply>{
     const request=slashMusicRequest(i);
-    return request?this.execute(i,scope,control,request):reply("Unknown music command.");
+    return request?this.execute(i,scope,control,request,guarded):reply("Unknown music command.");
   }
 
   async execute(i:MusicSurface,scope:MusicScope,control:MusicControl,request:MusicRequest,guarded?:Guarded):Promise<MusicReply>{
     const kind=request.action;
     if(!this.may(i,scope,kind)||!i.inCachedGuild())return reply("Not authorized.");
     const fresh=()=>!guarded||this.guard(kind)===guarded.expected;
-    if(!fresh())return reply("Playback changed. Reopen the dashboard to try again.");
+    if(!fresh())return reply("Playback changed before the command ran. Try again.");
     if(kind==="voice-control")return control.configure(request.mode,i.user.id);
     if(kind==="transfer-host"){
       const channel=this.voice.channelId, id=request.target;
