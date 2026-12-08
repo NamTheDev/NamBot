@@ -70,7 +70,7 @@ describe("Jellyfin music", () => {
     await expect(scanMusic(".")).rejects.toThrow("invalid_music_directory");
   });
   test("exposes the intended subcommands and a harmless empty playback state", () => {
-    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "queue", "skip", "stop", "voice-control", "transfer-host"]);
+    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "queue", "skip", "stop", "voice-control", "transfer-host", "dashboard"]);
     const voice = new MusicVoice(root);
     expect(voice.snapshot()).toEqual({ current: undefined, queue: [] });
     expect(voice.skip()).toBe(false);

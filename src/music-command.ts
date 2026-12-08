@@ -21,7 +21,8 @@ export const musicCommand = new SlashCommandBuilder()
     .addStringOption(o=>o.setName("mode").setDescription("Choose Opt in, Opt out, or Status").addChoices(
       {name:"Opt in",value:"opt-in"},{name:"Opt out",value:"opt-out"},{name:"Status",value:"status"})))
   .addSubcommand(c=>c.setName("transfer-host").setDescription("Transfer playback hosting to a person in the current voice channel")
-    .addUserOption(o=>o.setName("user").setDescription("New playback host").setRequired(true)));
+    .addUserOption(o=>o.setName("user").setDescription("New playback host").setRequired(true)))
+  .addSubcommand(c=>c.setName("dashboard").setDescription("Open your private music controls"));
 
 const label = (track: Track) => escapeMarkdown(track.label).slice(0, 130);
 const choices = (tracks: readonly Track[], count = 8) => tracks.slice(0, count).map(track =>

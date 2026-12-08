@@ -7,6 +7,7 @@ import { MusicCommands, isMusicAction, musicCommand } from "./music-command";
 import { VoiceControl, resolveVoiceAck } from "./voice-control";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
+import { MusicDashboard } from "./music-dashboard";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -49,6 +50,16 @@ const voiceControl = new VoiceControl(music.voice, owner,
   (speaker,channel)=>client.guilds.cache.get(guild)?.voiceStates.cache.get(speaker)?.channelId===channel,
   resolveVoiceAck(client,guild),
 );
+const musicDashboard=new MusicDashboard(guild,{
+  mayOpen:i=>music.may(i,musicScope,"dashboard"),
+  may:(i,action)=>music.may(i,musicScope,action),
+  guard:(_i,action)=>music.guard(action),
+  find:(i,query)=>music.find(i,musicScope,query),
+  run:(i,request,expected)=>{
+    const guarded=request.action==="skip"||request.action==="stop"||request.action==="transfer-host";
+    return music.execute(i,musicScope,voiceControl,request,guarded?{expected}:undefined);
+  },
+});
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -130,7 +141,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music voice-control** — Opt in or out of spoken playback commands.\n**/autoresponse** — Manage saved automatic replies in this channel.";
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music dashboard** — Open private music controls.\n**/music voice-control** — Opt in or out of spoken playback commands.\n**/autoresponse** — Manage saved automatic replies in this channel.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -189,6 +200,23 @@ client.on(Events.InteractionCreate, async i=>{
       });
     }catch{log("warn","autocomplete_unavailable");}
     await i.respond(choices).catch(()=>log("warn","autocomplete_reply_failed"));
+    return;
+  }
+  if(i.isChatInputCommand()&&i.commandName==="music"&&i.options.getSubcommand(false)==="dashboard"){
+    try{await musicDashboard.show(i);}
+    catch{
+      log("warn","music_dashboard_unavailable");
+      if(!i.replied&&!i.deferred)await i.reply(privateReply("Unable to open the music dashboard.")).catch(()=>{});
+    }
+    return;
+  }
+  if((i.isButton()||i.isModalSubmit()||i.isStringSelectMenu()||i.isUserSelectMenu())&&i.customId.startsWith("music-dashboard:")){
+    try{await musicDashboard.handle(i);}
+    catch{
+      log("warn","music_dashboard_action_failed");
+      if(i.deferred||i.replied)await i.editReply({content:"Music control couldn’t finish.",allowedMentions:mentions}).catch(()=>{});
+      else await i.reply(privateReply("Music control couldn’t finish.")).catch(()=>{});
+    }
     return;
   }
   if (!i.isChatInputCommand() && !i.isButton()) return;
