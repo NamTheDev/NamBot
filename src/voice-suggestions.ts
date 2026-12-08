@@ -15,14 +15,23 @@ export const voiceSuggestionsCommand=new SlashCommandBuilder()
   .addSubcommand(c=>c.setName("opt-out").setDescription("Immediately stop listening to you"))
   .addSubcommand(c=>c.setName("status").setDescription("Check your voice consent in this channel"));
 
-type Pending={
-  token:string; user:string; speaker:string; channel:string; message:string; expires:number; target:VoiceTarget;
-};
-type Mute={ token:string; channel:string; message:string; expires:number; valid:()=>boolean };
+type PrivateCard={ token:string; channel:string; message:string; expires:number };
+type Pending=PrivateCard&{ user:string; speaker:string; target:VoiceTarget };
+type Mute=PrivateCard&{ valid:()=>boolean };
 const prefix="music-suggest:";
 const mutePrefix=prefix+"off:";
 const muteDuration=10*60_000;
 const silent={parse:[] as []};
+
+function matchesPrivateCard<T extends PrivateCard>(i:ButtonInteraction,card:T|undefined):card is T {
+  return !!card&&i.guildId===null&&card.token===i.customId&&card.channel===i.channelId&&card.message===i.message.id;
+}
+function muteButton(token:string){
+  return new ButtonBuilder().setCustomId(token).setLabel("Don’t suggest anymore").setStyle(ButtonStyle.Secondary);
+}
+function stoppedMessage(saved:boolean){
+  return saved?"Suggestions off. NamBot won’t process your voice.":"Suggestions off until NamBot restarts; couldn’t save the setting.";
+}
 
 export class VoiceSuggestions {
   private readonly consent=new VoiceConsent();
@@ -80,8 +89,7 @@ export class VoiceSuggestions {
     }
     const action=i.options.getSubcommand(), channel=this.currentChannel(i.user.id);
     if(action==="opt-out"){
-      const saved=this.stopSuggestions(i.user.id);
-      await i.reply(privateReply(saved?"Suggestions off. NamBot won’t process your voice.":"Suggestions off until NamBot restarts; couldn’t save the setting."));return;
+      await i.reply(privateReply(stoppedMessage(this.stopSuggestions(i.user.id))));return;
     }
     if(action==="status"){
       const automatic=i.user.id===this.owner&&this.ownerPreference?.enabled();
@@ -122,15 +130,16 @@ export class VoiceSuggestions {
       new ButtonBuilder().setCustomId(token).setLabel(user===this.owner?"Skip this track":"Ask owner to skip").setStyle(ButtonStyle.Secondary));
     const mention=user===speaker;
     const muteToken=mention&&muteValid?mutePrefix+randomBytes(12).toString("hex"):undefined;
-    if(muteToken)row.addComponents(new ButtonBuilder().setCustomId(muteToken).setLabel("Don’t suggest anymore").setStyle(ButtonStyle.Secondary));
+    if(muteToken)row.addComponents(muteButton(muteToken));
     const message=await dm.send({content:(mention?"<@"+user+"> ":"")+body,components:[row],
       allowedMentions:mention?{parse:[],users:[user]}:silent});
     if(target.valid()){
       const now=Date.now();
-      this.pending={token,user,speaker,channel:dm.id,message:message.id,expires:now+30_000,target};
+      const route={channel:dm.id,message:message.id};
+      this.pending={...route,token,user,speaker,expires:now+30_000,target};
       if(muteToken&&muteValid){
         for(const [id,card] of this.muteCards)if(card.expires<=now)this.muteCards.delete(id);
-        this.muteCards.set(user,{token:muteToken,channel:dm.id,message:message.id,expires:now+muteDuration,valid:muteValid});
+        this.muteCards.set(user,{...route,token:muteToken,expires:now+muteDuration,valid:muteValid});
       }
       return true;
     }
@@ -138,8 +147,9 @@ export class VoiceSuggestions {
     return false;
   }
   private async heard(speaker:string,channel:string){
+    if(!this.available||this.busy||Date.now()<Math.max(this.nextCapture,this.nextPrompt))return;
     const authorized=this.authorization(speaker,channel);
-    if(!this.available||this.busy||Date.now()<Math.max(this.nextCapture,this.nextPrompt)||!authorized())return;
+    if(!authorized())return;
     if(this.pending&&this.pending.expires>Date.now()&&this.pending.target.valid())return;
     this.pending=undefined;
     const attempt=this.voice.prepareSuggestion(speaker,authorized);
@@ -170,47 +180,45 @@ export class VoiceSuggestions {
   private muteComponents(p:Pending){
     const card=this.muteCards.get(p.speaker);
     return card&&p.user===p.speaker&&card.message===p.message&&card.expires>Date.now()&&card.valid()
-      ?[new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(card.token)
-        .setLabel("Don’t suggest anymore").setStyle(ButtonStyle.Secondary))]:[];
+      ?[new ActionRowBuilder<ButtonBuilder>().addComponents(muteButton(card.token))]:[];
   }
   async button(i:ButtonInteraction):Promise<boolean>{
     if(!i.customId.startsWith(prefix))return false;
     if(i.customId.startsWith(mutePrefix)){
       const card=this.muteCards.get(i.user.id);
-      if(i.guildId!==null||!card||card.token!==i.customId||card.channel!==i.channelId||
-        card.message!==i.message.id||card.expires<=Date.now()||!card.valid()){
+      if(!matchesPrivateCard(i,card)||card.expires<=Date.now()||!card.valid()){
         await i.reply({content:"This button is not yours or has expired.",allowedMentions:silent}).catch(()=>{});
         return true;
       }
-      const saved=this.stopSuggestions(i.user.id);
-      await i.update({content:saved?"Suggestions off. NamBot won’t process your voice.":"Suggestions off until NamBot restarts; couldn’t save the setting.",components:[],allowedMentions:silent});
+      await i.update({content:stoppedMessage(this.stopSuggestions(i.user.id)),components:[],allowedMentions:silent});
       return true;
     }
     const p=this.pending;
-    if(i.guildId!==null||!p||p.token!==i.customId||p.user!==i.user.id||p.channel!==i.channelId||p.message!==i.message.id){
+    if(!matchesPrivateCard(i,p)||p.user!==i.user.id){
       await i.reply({content:"This suggestion is not yours or has expired.",allowedMentions:silent}).catch(()=>{});return true;
     }
     this.pending=undefined;
+    const result=(content:string)=>({content,components:this.muteComponents(p),allowedMentions:silent});
     if(p.expires<=Date.now()||!p.target.valid()){
-      await i.update({content:"Suggestion expired. Nothing skipped.",components:this.muteComponents(p),allowedMentions:silent});return true;
+      await i.update(result("Suggestion expired. Nothing skipped."));return true;
     }
     if(p.user===this.owner){
       await i.deferUpdate();
       const skipped=p.expires>Date.now()&&p.target.skip();
       if(skipped)log("info","voice_skip_confirmed");
-      await i.editReply({content:skipped?"Skipped the current track.":"The track changed. Nothing skipped.",components:this.muteComponents(p),allowedMentions:silent});
+      await i.editReply(result(skipped?"Skipped the current track.":"The track changed. Nothing skipped."));
       return true;
     }
     this.busy=true;
     try{
       await i.deferUpdate();
       if(p.expires<=Date.now()||!p.target.valid()){
-        await i.editReply({content:"The track changed. Nothing skipped.",components:this.muteComponents(p),allowedMentions:silent});return true;
+        await i.editReply(result("The track changed. Nothing skipped."));return true;
       }
       const sent=await this.prompt(this.owner,p.speaker,p.target,"An opted-in listener asked to skip the current track. Approve?");
-      await i.editReply({content:sent?"Asked the owner to approve.":"The request expired. Nothing skipped.",components:this.muteComponents(p),allowedMentions:silent});
+      await i.editReply(result(sent?"Asked the owner to approve.":"The request expired. Nothing skipped."));
     }catch{
-      await i.editReply({content:"Couldn’t send the request. Nothing skipped.",components:this.muteComponents(p),allowedMentions:silent}).catch(()=>{});
+      await i.editReply(result("Couldn’t send the request. Nothing skipped.")).catch(()=>{});
     }finally{this.busy=false;}
     return true;
   }
