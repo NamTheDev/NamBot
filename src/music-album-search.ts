@@ -19,7 +19,7 @@ type Actions={
   detail(i:AlbumSearchInteraction,id:string):Promise<MusicReply|undefined>;
   cover(i:AlbumSearchInteraction,id:string):Promise<AlbumArt|undefined>;
   queueGuard(i:AlbumSearchInteraction):symbol|undefined;
-  add(i:AlbumSearchInteraction,id:string,expected:symbol|undefined):{reply:MusicReply;added:boolean};
+  add(i:AlbumSearchInteraction,id:string,expected:symbol|undefined,valid:()=>boolean):Promise<{reply:MusicReply;added:boolean}>;
 };
 type Album={key:string;title:string;artist:string;ids:string[]};
 type AlbumsView={kind:"albums";page:number};
@@ -178,7 +178,9 @@ export class MusicAlbumSearch {
         await i.editReply({content:"That track is no longer in the index.",allowedMentions:mentions});
         return;
       }
-      const result=this.actions.add(i,detail.id,detail.expected);
+      const valid=()=>this.live(i,panel,detail.message)&&panel.detail===detail;
+      const result=await this.actions.add(i,detail.id,detail.expected,valid);
+      if(!valid())return;
       if(result.added)panel.detail=undefined;
       await i.editReply(musicPayload(result.reply));
     }finally{panel.busy=false;}

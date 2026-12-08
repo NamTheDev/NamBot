@@ -50,10 +50,10 @@ function setup(initial:FixtureTrack[]){
     detail:async(_i,id)=>{details.push(id);return {content:"Private title",visible:false,embeds:[{title:"Track details",description:"Year: 2001",color:0x123456}]};},
     cover:async(_i,id)=>{covers.push(id);return {image:{url:"attachment://music-cover.jpg"},files:[artwork]};},
     queueGuard:()=>token,
-    add:(_i,id,expected)=>{
-      if(!token)return {reply:{content:"Start music before adding to the queue.",visible:false},added:false};
-      if(expected!==token)return {reply:{content:"Playback changed.",visible:false},added:false};
-      adds.push({id,expected});return {reply:{content:"Queued exact track.",visible:false},added:true};
+    add:async(_i,id,expected,valid)=>{
+      if(!valid()||expected!==token)return {reply:{content:"Playback changed.",visible:false},added:false};
+      adds.push({id,expected});
+      return {reply:{content:token?"Queued exact track.":"Started exact track.",visible:false},added:true};
     },
   });
   const open=async(options:Parameters<typeof mock>[0]={})=>{const m=mock(options);await search.show(asSlash(m));return m;};
@@ -142,14 +142,27 @@ test("stale selections, cached removal and playback replacement never queue anot
   expect(f.details).toEqual([two.id]);
 });
 
-test("without playback Add replies privately to start music; access revoked during defer cannot add",async()=>{
+test("idle Add stays private and starts the selected track only after a valid click",async()=>{
   const f=setup([song(1)]);
   f.clearSession();
   const first=last(await f.open());
   const list=last(await f.act({kind:"string",customId:part(first,"album").custom_id,values:["0"]}));
   const detail=last(await f.act({kind:"string",customId:part(list,"track").custom_id,values:["0"]}));
   const add=part(detail,"queue").custom_id;
-  expect(last(await f.act({kind:"button",customId:add,message:"detail"})).content).toContain("Start music");
+  expect(f.adds).toEqual([]);
+  const started=await f.act({kind:"button",customId:add,message:"detail"});
+  expect(started.events[0]).toEqual({kind:"deferReply",payload:{flags:MessageFlags.Ephemeral}});
+  expect(last(started).content).toBe("Started exact track.");
+  expect(f.adds).toEqual([{id:song(1).id,expected:undefined}]);
+});
+
+test("Add cannot start playback if access is revoked while the reply is deferred",async()=>{
+  const f=setup([song(1)]);
+  f.clearSession();
+  const first=last(await f.open());
+  const list=last(await f.act({kind:"string",customId:part(first,"album").custom_id,values:["0"]}));
+  const detail=last(await f.act({kind:"string",customId:part(list,"track").custom_id,values:["0"]}));
+  const add=part(detail,"queue").custom_id;
   const revoked=await f.act({kind:"button",customId:add,message:"detail",afterDefer:f.deny});
   expect(revoked.events.map(event=>event.kind)).toEqual(["deferReply"]);
   expect(f.adds).toEqual([]);

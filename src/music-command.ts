@@ -44,6 +44,8 @@ export type MusicSurface=ChatInputCommandInteraction|ButtonInteraction|ModalSubm
 type MusicControl=Pick<VoiceControl,"available"|"enabled"|"configure">;
 type Guarded=Readonly<{expected:string|number|symbol|undefined}>;
 const reply=(content:string,visible=false):MusicReply=>({content,visible});
+type PlayResult={reply:MusicReply;added:boolean};
+const playFailure=(content:string):PlayResult=>({reply:reply(content),added:false});
 async function present(content:string,visible:boolean,action:Parameters<typeof musicPresentation>[0],
   tracks:readonly Track[],options?:Parameters<typeof musicPresentation>[2]):Promise<MusicReply>{
   try{return {content,visible,...await musicPresentation(action,tracks,options)};}
@@ -111,19 +113,43 @@ export class MusicCommands {
     return this.may(i,scope,"play")?this.voice.guard("stop"):undefined;
   }
 
-  addAlbumTrack(i:MusicSurface,scope:MusicScope,id:string,expected:symbol|undefined):{reply:MusicReply;added:boolean}{
-    const fail=(content:string)=>({reply:reply(content),added:false});
-    if(!this.may(i,scope,"play")||!i.inCachedGuild())return fail("Not authorized.");
+  async addAlbumTrack(i:MusicSurface,scope:MusicScope,id:string,expected:symbol|undefined,receive:boolean,
+    valid:()=>boolean=()=>true):Promise<PlayResult>{
+    if(!this.may(i,scope,"play"))return playFailure("Not authorized.");
     const track=/^[a-f0-9]{12}$/.test(id)?this.library.cachedTracks().find(item=>item.id===id):undefined;
-    if(!track)return fail("That track is no longer in the index.");
+    if(!track)return playFailure("That track is no longer in the index.");
+    return this.playTrack(i,scope,track,receive,()=>valid()&&this.voice.guard("stop")===expected&&
+      this.library.cachedTracks().some(item=>item.id===id&&item.path===track.path));
+  }
+
+  private async playTrack(i:MusicSurface,scope:MusicScope,track:Track,receive:boolean,
+    valid?:()=>boolean):Promise<PlayResult>{
+    if(!this.may(i,scope,"play")||!i.inCachedGuild())return playFailure("Not authorized.");
+    const stale=()=>playFailure("Playback changed. Reopen this track before adding it.");
+    if(valid&&!valid())return stale();
     const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
-    const result=this.voice.enqueueExisting(track,channel?.type===ChannelType.GuildVoice?channel.id:"",expected);
-    if(result.status==="inactive")return fail("Start music with /music play before adding to the queue.");
-    if(result.status==="stale")return fail("Playback changed. Reopen this track before adding it.");
-    if(result.status==="wrong-channel")return fail("Join the active playback voice channel first.");
-    if(result.status==="full")return fail("The queue is full (25 upcoming tracks).");
-    if(result.status!=="queued")return fail("Couldn’t add that track.");
-    return {reply:reply("Queued: "+label(track)+" · position "+result.position),added:true};
+    if(channel?.type!==ChannelType.GuildVoice)return playFailure("Join a regular voice channel first.");
+    const me=i.guild.members.me??await i.guild.members.fetchMe().catch(()=>null);
+    if(!this.may(i,scope,"play"))return playFailure("Not authorized.");
+    if(valid&&!valid())return stale();
+    const current=i.guild.voiceStates.cache.get(i.user.id)?.channel;
+    if(current?.type!==ChannelType.GuildVoice||current.id!==channel.id){
+      return playFailure(valid?"Your voice channel changed. Try again.":"Your voice channel changed. Run Play again.");
+    }
+    if(!me||!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
+      return playFailure("I need View Channel, Connect, and Speak in your voice channel.");
+    }
+    const status=await this.voice.enqueue(current,track,{host:i.user.id,receive});
+    const root=this.library.root;
+    if(status==="started")return {reply:await present("Now playing: "+label(track),!valid,"playing",[track],{root}),added:true};
+    if(status==="queued"){
+      const position=this.voice.snapshot().queue.lastIndexOf(track)+1;
+      return {reply:await present("Queued: "+label(track),!valid,"queued",[track],{root,position}),added:true};
+    }
+    if(status==="full")return playFailure("The queue is full (25 upcoming tracks).");
+    if(status==="other-channel")return playFailure(valid?"Join the active playback voice channel first.":
+      "I’m already playing in a different voice channel. Stop that session first.");
+    return playFailure("Couldn’t start playback. Check that I can speak in the channel and try again.");
   }
 
   playingNotice(track:Track):Promise<MusicReply>{
@@ -206,26 +232,6 @@ export class MusicCommands {
     const listing=choices(tracks)+(tracks.length>8?"\n+"+(tracks.length-8)+" more. Try a narrower search.":"");
     if(kind==="search")return present(listing,true,"search",tracks,{root:this.library.root});
     if(tracks.length>1)return reply("More than one match. Use a track ID with /music play:\n"+listing);
-    const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
-    if(channel?.type!==ChannelType.GuildVoice)return reply("Join a regular voice channel first.");
-    const me=i.guild.members.me??await i.guild.members.fetchMe();
-    if(!this.may(i,scope,"play"))return reply("Not authorized.");
-    const current=i.guild.voiceStates.cache.get(i.user.id)?.channel;
-    if(current?.type!==ChannelType.GuildVoice||current.id!==channel.id){
-      return reply("Your voice channel changed. Run Play again.");
-    }
-    if(!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
-      return reply("I need View Channel, Connect, and Speak in your voice channel.");
-    }
-    const status=await this.voice.enqueue(current,first,{host:i.user.id,receive:control.available});
-    const root=this.library.root;
-    if(status==="started")return present("Now playing: "+label(first),true,"playing",[first],root?{root}:{});
-    if(status==="queued"){
-      const position=this.voice.snapshot().queue.lastIndexOf(first)+1;
-      return present("Queued: "+label(first),true,"queued",[first],{...(root?{root}:{}),...(position?{position}:{})});
-    }
-    if(status==="full")return reply("The queue is full (25 upcoming tracks).");
-    if(status==="other-channel")return reply("I’m already playing in a different voice channel. Stop that session first.");
-    return reply("Couldn’t start playback. Check that I can speak in the channel and try again.");
+    return (await this.playTrack(i,scope,first,control.available)).reply;
   }
 }
