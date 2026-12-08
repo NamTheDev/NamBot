@@ -8,9 +8,9 @@ import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
 import { RevealStore } from "./reveal";
-import { nextActivity } from "./presence";
+import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { ActivityType, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { serverStatus } from "./system";
 import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
 type CommandKind = "help" | "minecraft" | "bot";
@@ -29,12 +29,12 @@ const commands = [
   new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
 ];
 let activity: string = nextActivity();
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates], presence:{status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]} });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates], presence:codePresence(activity) });
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
-  client.user.setPresence({status:"online",activities:[{name:"Custom Status",state:"“"+activity+"”",type:ActivityType.Custom}]});
-  log("info","presence_updated");
+  client.user.setPresence(codePresence(activity));
+  log("info","presence_updated",{ activity });
 }
 const noticeMentions = {parse: [] as []};
 async function updateChannel() {

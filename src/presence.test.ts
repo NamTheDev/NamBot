@@ -1,22 +1,23 @@
 import {test,expect,spyOn} from "bun:test";
-import {activities,nextActivity} from "./presence";
+import {ActivityType} from "discord.js";
+import {codeSnippets,codePresence,nextActivity} from "./presence";
 
 test("startup and unknown previous text can draw any roster entry",()=>{
   const random=spyOn(Math,"random");
   try {
-    for(const [index,text] of activities.entries()){
-      random.mockReturnValue((index+0.5)/activities.length);
+    for(const [index,text] of codeSnippets.entries()){
+      random.mockReturnValue((index+0.5)/codeSnippets.length);
       expect(nextActivity()).toBe(text);
       expect(nextActivity("not in the active roster")).toBe(text);
     }
   } finally {random.mockRestore();}
 });
 
-test("every next-pick slot maps to a different line, with no unreachable alternatives",()=>{
+test("every next-pick slot maps to a different snippet, with no unreachable alternatives",()=>{
   const random=spyOn(Math,"random");
   try {
-    for(const [previousIndex,previous] of activities.entries()){
-      const expected=activities.filter((_,index)=>index!==previousIndex);
+    for(const [previousIndex,previous] of codeSnippets.entries()){
+      const expected=codeSnippets.filter((_,index)=>index!==previousIndex);
       const actual=expected.map((_,rank)=>{
         random.mockReturnValue((rank+0.5)/expected.length);
         return nextActivity(previous);
@@ -26,15 +27,24 @@ test("every next-pick slot maps to a different line, with no unreachable alterna
   } finally {random.mockRestore();}
 });
 
-test("the local roster has at least two distinct, compact, nonempty lines",()=>{
-  expect(activities.length).toBeGreaterThanOrEqual(2);
-  expect(new Set(activities.map(text=>text.trim().toLowerCase())).size).toBe(activities.length);
-  expect(activities.every(text=>text===text.trim()&&text.length>0&&text.length<=64&&!/[\r\n]/.test(text))).toBe(true);
+test("every status is distinct, short, single-line, and parses as code",()=>{
+  const transpiler=new Bun.Transpiler({loader:"ts"});
+  expect(codeSnippets.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(codeSnippets).size).toBe(codeSnippets.length);
+  for(const snippet of codeSnippets){
+    expect(snippet.trim()).toBe(snippet);
+    expect(snippet.length).toBeLessThanOrEqual(64);
+    expect(snippet).toMatch(/^(const|type) /);
+    expect(snippet).not.toMatch(/[\r\n]/);
+    expect(()=>transpiler.transformSync(snippet)).not.toThrow();
+  }
 });
 
-test("retired meme lines are absent from the active roster",()=>{
-  const active=new Set<string>(activities);
-  for(const retired of ["Punch and his plush","Fruit Love Island","Erm, what the sigma?","Emotional damage"]){
-    expect(active.has(retired)).toBe(false);
+test("Discord gets the exact raw code, without quotes or a label in the state",()=>{
+  for(const snippet of codeSnippets){
+    expect(codePresence(snippet)).toEqual({
+      status:"online",
+      activities:[{name:"Custom Status",state:snippet,type:ActivityType.Custom}]
+    });
   }
 });

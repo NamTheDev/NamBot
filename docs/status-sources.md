@@ -1,6 +1,6 @@
 # Archived NamBot status research
 
-Historical reference only. The table records the earlier 2026 research project; none of these entries are in the current rotation. [The text roster](../src/presence.ts) is the only source of status text. NamBot and CI do not read this archive.
+Historical reference only. The table records the earlier 2026 research project; none of these entries are in the current rotation. [The local code roster](../src/presence.ts) is the only source of status text; the earlier prose roster is also retired. NamBot and CI do not read this archive.
 
 - [Lessons in Meme Culture on Wikitubia / Fandom](https://youtube.fandom.com/wiki/Lessons_in_Meme_Culture) is the creator reference, not the source of record for individual meme origins.
 - [Lessons in Meme Culture on YouTube](https://www.youtube.com/@LIMC/videos) is a useful coverage cross-check, not a substitute for origin evidence.
