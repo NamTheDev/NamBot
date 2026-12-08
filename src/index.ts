@@ -9,7 +9,7 @@ import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
 import { MusicDashboard } from "./music-dashboard";
-import { deliverMusicReply } from "./music-reply";
+import { deliverMusicReply, musicPayload } from "./music-reply";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
 import { keepCodeCommand, replyKeepCode, type KeepCodeAccess } from "./keep-code";
@@ -47,13 +47,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   ...(plainAutoresponses ? [GatewayIntentBits.MessageContent] : [])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
-const activeVoiceChat=resolveVoiceChat(client,guild,(result,embed,attachment)=>{
-  const allowedMentions={parse:[] as []};
-  if(!embed||!result.embeds?.length)return {content:result.content,allowedMentions};
-  if(attachment&&result.files?.length)return {embeds:result.embeds,files:result.files,allowedMentions};
-  const embeds=result.embeds.map(({image:_image,thumbnail:_thumbnail,...rest})=>rest);
-  return {embeds,allowedMentions};
-});
+const activeVoiceChat=resolveVoiceChat(client,guild,musicPayload);
 music.voice.onTrackPlaying=async (track,chat)=>{
   await postNowPlaying(chat,activeVoiceChat,()=>music.playingNotice(track));
 };
