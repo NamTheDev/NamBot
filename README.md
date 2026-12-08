@@ -61,7 +61,7 @@ The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 s
 
 ### Optional Keep code command
 
-Set both `KEEP_CODE_FRIEND_ID` and `KEEP_CODE_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the owner and that exact Discord member can use it. The command reads the owner-only local workspace creation-code file at request time and replies ephemerally without Reveal. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
+Set both `KEEP_CODE_FRIEND_ID` and `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the owner and that exact Discord member can use it. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent in an ephemeral reply without Reveal. No code-issuing endpoint exists on the public Keep API. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
 
 ### Optional remote Firefox command
 

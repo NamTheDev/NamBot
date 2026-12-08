@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { MessageFlags, SlashCommandBuilder, type InteractionReplyOptions } from "discord.js";
 
 export interface KeepCodeAccess {
@@ -9,9 +10,18 @@ export interface KeepCodeAccess {
 
 export const keepCodeCommand = new SlashCommandBuilder()
   .setName("keep-code")
-  .setDescription("Privately retrieve the code to create a Keep workspace");
+  .setDescription("Privately generate a one-time Keep workspace creation code");
 
-const validCode = /^kc_[A-Za-z0-9_-]{43}$/;
+const domain = "keep.workspace-creation.v1\0";
+
+export function issueKeepCode(key: string, now = Math.floor(Date.now() / 1000)): string {
+  if (!/^[a-fA-F0-9]{64}$/.test(key)) throw new Error("Invalid signing key.");
+  const token = randomBytes(32);
+  token.writeUInt32BE(now);
+  createHmac("sha256", Buffer.from(key, "hex")).update(domain).update(token.subarray(0,16))
+    .digest().copy(token,16,0,16);
+  return "kc_" + token.toString("base64url");
+}
 
 export async function keepCodeText(
   context: {guildId: string | null; userId: string},
@@ -23,10 +33,9 @@ export async function keepCodeText(
     return "Not authorized.";
   }
   try {
-    const code = (await read(access.file)).trim();
-    if (!validCode.test(code)) return "Keep’s creation code is unavailable.";
-    return "Keep workspace creation code (not a pairing or recovery code):\n\n`" + code +
-      "`\n\nEnter it in **Settings → Cloud Sync** at <https://namthedev.github.io/keep/>.";
+    const code = issueKeepCode((await read(access.file)).trim());
+    return "One-time Keep workspace creation code (expires in 10 minutes):\n\n`" + code +
+      "`\n\nEnter it in **Settings → Cloud Sync → Create a workspace** at <https://namthedev.github.io/keep/>.";
   } catch {
     return "Keep’s creation code is unavailable.";
   }
