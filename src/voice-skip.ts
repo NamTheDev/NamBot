@@ -3,11 +3,15 @@ import { ReplyPolicy, bit } from "./policy/decisions";
 export const prompts=["Did you want to skip the song?","Skipping the song?","Go to the next track?"] as const;
 
 export class VoiceConsent {
-  private readonly allowed=new Map<string,string>();
-  enable(user:string,channel:string){if(user&&channel)this.allowed.set(user,channel);}
+  private readonly allowed=new Map<string,{channel:string}>();
+  enable(user:string,channel:string){if(user&&channel)this.allowed.set(user,{channel});}
   revoke(user:string){this.allowed.delete(user);}
-  move(user:string,channel:string|null){if(this.allowed.get(user)!==channel)this.revoke(user);}
-  inChannel(user:string,channel:string){return !!channel&&this.allowed.get(user)===channel;}
+  move(user:string,channel:string|null){if(this.allowed.get(user)?.channel!==channel)this.revoke(user);}
+  inChannel(user:string,channel:string){return !!channel&&this.allowed.get(user)?.channel===channel;}
+  binding(user:string,channel:string):()=>boolean {
+    const grant=this.allowed.get(user);
+    return ()=>!!grant&&grant.channel===channel&&this.allowed.get(user)===grant;
+  }
 }
 
 export async function suggestFromSpeech(
@@ -19,7 +23,7 @@ export async function suggestFromSpeech(
   const phrase=(named?.[1]??normalized).trim();
   if(!phrase)return false;
   const exact=ReplyPolicy.decide(bit(true),bit(false),
-    {$:phrase==="skip this song"?"Active":"Missing"},{$:"Direct"},bit(false)).$==="Reply";
+    {$:/^skip this song(?:[,.!? ]+skip this song)*$/.test(phrase)?"Active":"Missing"},{$:"Direct"},bit(false)).$==="Reply";
   if(exact)return eligible();
   if(!named||!infer||/\b(?:not|never|don.t|dont|no)\b/i.test(phrase))return false;
   try{return await infer(phrase)==="skip"&&eligible();}catch{return false;}

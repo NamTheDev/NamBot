@@ -90,7 +90,9 @@ The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 s
 
 ### Automatic voice skip suggestions
 
-In the configured guild, a listener runs `/voice-suggestions opt-in` and accepts the private consent notice. Consent ends if the listener leaves or changes voice channels, opts out, or NamBot restarts. `/voice-suggestions status` and `/voice-suggestions opt-out` are available in the configured guild.
+Set `VOICE_SUGGESTIONS_OWNER_AUTO=true` locally only with the configured owner’s explicit agreement. The owner then needs no slash command. Other listeners are heard only after they run `/voice-suggestions opt-in` and confirm the notice; their consent ends on leaving, changing channels, opting out, or restarting NamBot. `/voice-suggestions status` and `/voice-suggestions opt-out` are available in the configured guild.
+
+**Don’t suggest anymore** in the speaker’s private DM revokes their consent and cancels pending requests. For the configured owner it also saves automatic opt-out in the ignored `state/owner-voice-suggestions.disabled` marker; it stores no audio or identity. Fresh session consent can still be given using the existing consent notice. Remove the marker locally to restore owner automatic suggestions only with their agreement.
 
 While music plays, NamBot can capture one bounded clip at a time only from a consenting speaker in its voice channel. “Skip this song” can trigger a private suggestion directly. A paraphrase addressed to NamBot may use local llama.cpp. It varies the wording and mentions only the speaker in their own DM. If the speaker is the owner, only their confirmation skips. Other listeners can ask the owner to approve; they cannot control playback. The voice session and track must still match at every confirmation. There is no automatic skip.
 
