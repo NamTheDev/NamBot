@@ -30,7 +30,7 @@ The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when con
 
 ## Presence
 
-NamBot advertises Online and displays a random one-line TypeScript or JavaScript snippet from [`src/presence.ts`](src/presence.ts) every 15 seconds. It sends the raw code without surrounding quotes and skips immediate repeats. The snippets are display-only: they are never executed, downloaded, or generated at runtime.
+NamBot advertises Online and displays a random one-line way to say “Life is good” from 20 languages in [`src/presence.ts`](src/presence.ts) every 15 seconds. It sends the raw code without surrounding quotes and skips immediate repeats. The snippets are display-only: they are never executed, downloaded, or generated at runtime.
 
 ## Tic-tac-toe and Bend 2
 

@@ -27,15 +27,19 @@ test("every next-pick slot maps to a different snippet, with no unreachable alte
   } finally {random.mockRestore();}
 });
 
-test("every status is distinct, short, single-line, and parses as code",()=>{
-  const transpiler=new Bun.Transpiler({loader:"ts"});
-  expect(codeSnippets.length).toBeGreaterThanOrEqual(2);
+test("each language variant is distinct, short, and expresses the same message",()=>{
+  expect(codeSnippets.length).toBeGreaterThanOrEqual(12);
   expect(new Set(codeSnippets).size).toBe(codeSnippets.length);
   for(const snippet of codeSnippets){
     expect(snippet.trim()).toBe(snippet);
     expect(snippet.length).toBeLessThanOrEqual(64);
-    expect(snippet).toMatch(/^(const|type) /);
+    expect(snippet).toMatch(/\bLife is\b|"Life", "is"/);
+    expect(snippet).toMatch(/\bgood\b/);
     expect(snippet).not.toMatch(/[\r\n]/);
+  }
+  // Only the JavaScript and TypeScript examples should parse as TypeScript.
+  const transpiler=new Bun.Transpiler({loader:"ts"});
+  for(const snippet of codeSnippets.slice(0,2)){
     expect(()=>transpiler.transformSync(snippet)).not.toThrow();
   }
 });
