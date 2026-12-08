@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { escapeMarkdown, MessageFlags, SlashCommandBuilder, type ChatInputCommandInteraction, type Message } from "discord.js";
-import Policy, { type Address, type RuleState } from "./bend/autoresponse/Policy.mjs";
+import { ReplyPolicy, bit, type Address, type RuleState } from "./policy/decisions";
 
 const noMentions = {parse: [] as [], repliedUser: false};
 const cooldownMs = 30_000;
@@ -13,7 +13,7 @@ type Rule = Readonly<{channelId: string; trigger: string; reply: string; enabled
 type Command = Pick<ChatInputCommandInteraction, "channelId" | "options" | "reply">;
 type Incoming = Pick<Message, "id" | "guildId" | "channelId" | "author" | "system" | "webhookId" | "content" | "mentions" | "reply">;
 const key = (channelId: string, trigger: string) => channelId + ":" + trigger;
-const flag = (yes: boolean) => ({$: yes ? "Yes" as const : "No" as const});
+const activeChannels=(rules:ReadonlyMap<string,Rule>)=>new Set([...rules.values()].filter(r=>r.enabled).map(r=>r.channelId));
 
 export const autoresponseCommand = new SlashCommandBuilder().setName("autoresponse")
   .setDescription("Manage automatic replies for this channel")
@@ -69,6 +69,7 @@ function addressMessage(text: string, botId: string, mentioned: boolean, allowPl
 
 export class AutoResponses {
   #rules: Map<string, Rule>;
+  #activeChannels: ReadonlySet<string>;
   readonly #cooldowns = new Map<string, number>();
   #saving = false;
   private constructor(
@@ -77,7 +78,7 @@ export class AutoResponses {
     private readonly allowPlain: boolean,
     rules: Map<string, Rule>,
     private readonly now: () => number,
-  ) { this.#rules = rules; }
+  ) { this.#rules = rules; this.#activeChannels=activeChannels(rules); }
 
   static async open(path: string, guild: string, allowPlain = false, now = performance.now.bind(performance)) {
     let rules: Map<string, Rule>;
@@ -97,6 +98,7 @@ export class AutoResponses {
       await writeFile(pending, JSON.stringify({version:1, guildId:this.guild, rules:[...next.values()]}) + "\n", {flag:"wx", mode:0o600});
       await rename(pending, this.path);
       this.#rules = next;
+      this.#activeChannels=activeChannels(next);
     } finally {
       await unlink(pending).catch(()=>{});
     }
@@ -147,7 +149,7 @@ export class AutoResponses {
 
   async message(i: Incoming, botId: string) {
     // Do not read message text outside the configured guild and channels with active rules.
-    if (i.guildId !== this.guild || ![...this.#rules.values()].some(r => r.channelId === i.channelId && r.enabled)) return;
+    if (i.guildId !== this.guild || !this.#activeChannels.has(i.channelId)) return;
     const human = !i.author.bot && i.author.id !== botId && !i.system && !i.webhookId;
     const input = human ? addressMessage(i.content, botId, i.mentions.users.has(botId), this.allowPlain) :
       {address: {$:"NotAddressed"} as Address, trigger:null};
@@ -156,7 +158,7 @@ export class AutoResponses {
     const now = this.now();
     const actor = key(i.channelId, i.author.id);
     const deadline = this.#cooldowns.get(actor) ?? 0;
-    const decision = Policy.decide(flag(human), flag(now < deadline), ruleState, input.address, flag(this.allowPlain));
+    const decision = ReplyPolicy.decide(bit(human), bit(now < deadline), ruleState, input.address, bit(this.allowPlain));
     if (decision.$ !== "Reply" || !rule) return;
     for (const [k, expires] of this.#cooldowns) if (expires <= now) this.#cooldowns.delete(k);
     if (this.#cooldowns.size >= 512) return;

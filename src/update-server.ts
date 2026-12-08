@@ -1,3 +1,4 @@
+import { Policy, bit } from "./policy/decisions";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -107,8 +108,11 @@ export function createStartupNotice({
     try {
       const mark = await readMarker();
       if (!mark) return false;
-      if (expired(mark)) { await discard(mark.nonce); return false; }
-      if (mark.bootId === await currentBoot()) return false;
+      const stale=expired(mark);
+      const changed=!stale && mark.bootId!==await currentBoot();
+      const decision=Policy.startup_notice(bit(stale),bit(changed)).$;
+      if (decision==="DropMarker") { await discard(mark.nonce); return false; }
+      if (decision!=="DeliverNotice") return false;
       await send("server is starting", mark.nonce);
       await discard(mark.nonce);
       return true;
@@ -155,12 +159,9 @@ export function createServerUpdater(
       if (announceStatus) { try { await announceStatus(message); } catch {} }
       await feedback(message);
     };
-    if (!confirmed) {
-      await feedback("No changes made.");
-      return;
-    }
-    if (busy) {
-      await feedback("A server update is already in progress.");
+    const entry=Policy.update_entry(bit(confirmed),bit(busy)).$;
+    if (entry!=="CanCheckUpdate") {
+      await feedback(entry==="UpdateBusy"?"A server update is already in progress.":"No changes made.");
       return;
     }
     busy = true;
