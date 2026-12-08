@@ -23,6 +23,7 @@ export function ffmpegArgs(path: string, format: string) {
 
 export type VoiceChatTarget = Readonly<{ guild: string; channel: string; valid():boolean }>;
 export type PlaybackRequest = Readonly<{ host: string; receive: boolean }>;
+export type ExistingQueueResult={status:"queued";position:number}|{status:"inactive"|"stale"|"wrong-channel"|"full"};
 
 type Session = {
   channel: string;
@@ -82,6 +83,16 @@ export class MusicVoice {
   voiceStateChanged(guild:string,user:string,channel:string|null,bot:string|undefined){
     const s=this.session;
     if(s?.guild===guild&&(user===s.host||user===bot)&&channel!==s.channel)this.stop();
+  }
+
+  enqueueExisting(track:Track,channel:string,expected:symbol|undefined):ExistingQueueResult {
+    const s=this.session;
+    if(!s?.track||!s.ready||s.connection.state.status!==VoiceConnectionStatus.Ready||
+      s.connection.joinConfig.channelId!==s.channel)return {status:"inactive"};
+    if(s.hostGuard!==expected)return {status:"stale"};
+    if(s.channel!==channel)return {status:"wrong-channel"};
+    if(s.queue.length>=MAX_QUEUE)return {status:"full"};
+    return {status:"queued",position:s.queue.push(track)};
   }
 
   async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {

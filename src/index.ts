@@ -9,6 +9,7 @@ import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
 import { MusicDashboard } from "./music-dashboard";
+import { MusicAlbumSearch } from "./music-album-search";
 import { deliverMusicReply, musicPayload } from "./music-reply";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
@@ -56,6 +57,14 @@ const voiceControl = new VoiceControl(music.voice, owner,
   (speaker,channel)=>client.guilds.cache.get(guild)?.voiceStates.cache.get(speaker)?.channelId===channel,
   resolveVoiceAck(activeVoiceChat),
 );
+const musicAlbumSearch=new MusicAlbumSearch(guild,{
+  may:i=>music.may(i,musicScope,"search"),
+  load:i=>music.loadAlbums(i,musicScope),
+  cached:i=>music.cachedAlbums(i,musicScope),
+  detail:(i,id)=>music.albumTrackDetail(i,musicScope,id),
+  queueGuard:i=>music.albumQueueGuard(i,musicScope),
+  add:(i,id,expected)=>music.addAlbumTrack(i,musicScope,id,expected),
+});
 const musicDashboard=new MusicDashboard(guild,{
   mayOpen:i=>music.may(i,musicScope,"dashboard"),
   may:(i,action)=>music.may(i,musicScope,action),
@@ -206,6 +215,24 @@ client.on(Events.InteractionCreate, async i=>{
       });
     }catch{log("warn","autocomplete_unavailable");}
     await i.respond(choices).catch(()=>log("warn","autocomplete_reply_failed"));
+    return;
+  }
+  if(i.isChatInputCommand()&&i.commandName==="music"&&musicAction(i)==="search"){
+    try{await musicAlbumSearch.show(i);}
+    catch{
+      log("warn","music_album_search_unavailable");
+      if(i.deferred||i.replied)await i.editReply({content:"Unable to open the album browser.",allowedMentions:mentions}).catch(()=>{});
+      else await i.reply(privateReply("Unable to open the album browser.")).catch(()=>{});
+    }
+    return;
+  }
+  if((i.isButton()||i.isStringSelectMenu())&&i.customId.startsWith("music-album:")){
+    try{await musicAlbumSearch.handle(i);}
+    catch{
+      log("warn","music_album_search_action_failed");
+      if(i.deferred||i.replied)await i.followUp(privateReply("Unable to load that selection.")).catch(()=>{});
+      else await i.reply(privateReply("Unable to load that selection.")).catch(()=>{});
+    }
     return;
   }
   if(i.isChatInputCommand()&&i.commandName==="music"&&i.options.getSubcommand(false)==="dashboard"){

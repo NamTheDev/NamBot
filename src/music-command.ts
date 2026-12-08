@@ -13,8 +13,7 @@ import type { MusicReply } from "./music-reply";
 
 export const musicCommand = new SlashCommandBuilder()
   .setName("music").setDescription("Play local Jellyfin music in Discord voice")
-  .addSubcommand(c => c.setName("search").setDescription("Find tracks in the local library")
-    .addStringOption(o => o.setName("query").setDescription("Song, artist, or album").setRequired(true).setMinLength(1).setMaxLength(120).setAutocomplete(true)))
+  .addSubcommand(c => c.setName("search").setDescription("Browse albums and view track details"))
   .addSubcommand(c => c.setName("play").setDescription("Play or queue a local track")
     .addStringOption(o => o.setName("query").setDescription("Track ID from search, or a unique match").setRequired(true).setMinLength(1).setMaxLength(120).setAutocomplete(true)))
   .addSubcommand(c => c.setName("queue").setDescription("Show what is playing and what is next"))
@@ -67,7 +66,7 @@ export function musicAction(i:ChatInputCommandInteraction):MusicAction|null{
 
 function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined{
   const action=musicAction(i);
-  if(action==="play"||action==="search")return {action,query:i.options.getString("query",true)};
+  if(action==="play")return {action,query:i.options.getString("query",true)};
   if(action==="queue"||action==="skip"||action==="stop")return {action};
   if(action==="transfer-host")return {action,target:i.options.getUser("user",true).id};
   if(action==="voice-control"){
@@ -88,6 +87,43 @@ export class MusicCommands {
   autocomplete(query:string){
     this.library.warm();
     return musicChoices(this.library.cachedTracks(),query);
+  }
+
+  async loadAlbums(i:MusicSurface,scope:MusicScope):Promise<readonly Track[]>{
+    if(!this.may(i,scope,"search"))return [];
+    if(!this.library.cachedTracks().length)await this.library.search("");
+    else this.library.warm();
+    return this.cachedAlbums(i,scope);
+  }
+
+  cachedAlbums(i:MusicSurface,scope:MusicScope):readonly Track[]{
+    return this.may(i,scope,"search")?this.library.cachedTracks():[];
+  }
+
+  async albumTrackDetail(i:MusicSurface,scope:MusicScope,id:string):Promise<MusicReply|undefined>{
+    const track=this.cachedAlbums(i,scope).find(item=>item.id===id);
+    if(!track||!/^[a-f0-9]{12}$/.test(id))return;
+    const result=await present(label(track),false,"search",[track],{root:this.library.root});
+    if(this.cachedAlbums(i,scope).some(item=>item.id===id&&item.path===track.path))return result;
+  }
+
+  albumQueueGuard(i:MusicSurface,scope:MusicScope):symbol|undefined{
+    return this.may(i,scope,"play")?this.voice.guard("stop"):undefined;
+  }
+
+  addAlbumTrack(i:MusicSurface,scope:MusicScope,id:string,expected:symbol|undefined):{reply:MusicReply;added:boolean}{
+    const fail=(content:string)=>({reply:reply(content),added:false});
+    if(!this.may(i,scope,"play")||!i.inCachedGuild())return fail("Not authorized.");
+    const track=/^[a-f0-9]{12}$/.test(id)?this.library.cachedTracks().find(item=>item.id===id):undefined;
+    if(!track)return fail("That track is no longer in the index.");
+    const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
+    const result=this.voice.enqueueExisting(track,channel?.type===ChannelType.GuildVoice?channel.id:"",expected);
+    if(result.status==="inactive")return fail("Start music with /music play before adding to the queue.");
+    if(result.status==="stale")return fail("Playback changed. Reopen this track before adding it.");
+    if(result.status==="wrong-channel")return fail("Join the active playback voice channel first.");
+    if(result.status==="full")return fail("The queue is full (25 upcoming tracks).");
+    if(result.status!=="queued")return fail("Couldn’t add that track.");
+    return {reply:reply("Queued: "+label(track)+" · position "+result.position),added:true};
   }
 
   playingNotice(track:Track):Promise<MusicReply>{
