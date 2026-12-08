@@ -10,7 +10,7 @@ import { VoiceTranscriber } from "./voice-transcriber";
 type VoiceAck=()=>Promise<void>;
 type ResolveAck=(origin:VoiceTextOrigin)=>Promise<VoiceAck|undefined>;
 type Transcriber=Pick<VoiceTranscriber,"available"|"transcribe">;
-type Playback=Pick<MusicVoice,"onSpeaker"|"prepareVoiceCommand"|"privacyChanged">;
+type Playback=Pick<MusicVoice,"onSpeaker"|"onHostChanged"|"prepareVoiceCommand"|"privacyChanged"|"hostId"|"channelId">;
 export type VoiceControlMode="opt-in"|"opt-out"|"status";
 
 export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
@@ -23,41 +23,56 @@ export function resolveVoiceAck(client:Client,guild:string):ResolveAck {
   };
 }
 
-const instructions="While a track you started plays, say only `skip`. A successful skip is acknowledged in the text channel where that track was requested.";
+const instructions="While you host playback, say only `skip`. NamBot acknowledges a successful skip in the text channel where that track was requested.";
 
 export class VoiceControl {
   private nextCapture=0;
   private busy=false;
+  private guestConsent?:string;
   private readonly diagnostics=new Map<string,number>();
   get available(){return this.transcriber.available;}
-  get enabled(){return this.preference.enabled();}
+  get enabled(){return this.isOptedIn(this.voice.hostId??this.owner);}
 
   constructor(private readonly voice:Playback,private readonly owner:string,private readonly preference:VoiceControlPreference,
-    private readonly ownerInVoice:(channel:string)=>boolean,private readonly acknowledgement:ResolveAck,
+    private readonly memberInVoice:(speaker:string,channel:string)=>boolean,private readonly acknowledgement:ResolveAck,
     private readonly transcriber:Transcriber=new VoiceTranscriber()){
-    voice.onSpeaker=(speaker,channel)=>speaker===this.owner
-      ?this.heard(channel).catch(()=>log("warn","voice_control_failed"))
+    voice.onSpeaker=(speaker,channel)=>speaker===this.voice.hostId
+      ?this.heard(speaker,channel).catch(()=>log("warn","voice_control_failed"))
       :Promise.resolve();
+    voice.onHostChanged=()=>{this.guestConsent=undefined;};
   }
 
-  configure(mode:VoiceControlMode):MusicReply {
+  private isOptedIn(speaker:string){
+    return speaker===this.owner?this.preference.enabled():this.guestConsent===speaker;
+  }
+
+  configure(mode:VoiceControlMode,actor:string):MusicReply {
+    const isOwner=actor===this.owner;
+    const channel=this.voice.channelId;
+    if(!isOwner&&(!channel||this.voice.hostId!==actor||!this.memberInVoice(actor,channel))){
+      return {content:"Only the configured owner or current playback host can change their voice control setting.",visible:false};
+    }
     if(mode==="opt-out"){
-      const saved=this.preference.setEnabled(false);
+      let saved=true;
+      if(isOwner)saved=this.preference.setEnabled(false);
+      else this.guestConsent=undefined;
       this.voice.privacyChanged();
       log(saved?"info":"warn",saved?"voice_control_opted_out":"voice_control_opt_out_not_saved");
       return saved
-        ?{content:"Voice controls are off. NamBot is no longer processing your voice.",visible:true}
+        ?{content:"Voice controls are off for you. NamBot is no longer processing your voice.",visible:true}
         :{content:"Voice controls are off for now, but the opt-out could not be saved. Check the setting before the next restart.",visible:false};
     }
     if(mode==="opt-in"){
       if(!this.available)return {content:"Local speech recognition is unavailable. Voice controls were not changed.",visible:false};
-      if(!this.preference.setEnabled(true))return {content:"Couldn’t save the opt-in. Check the local voice setting.",visible:false};
+      if(isOwner&&!this.preference.setEnabled(true))return {content:"Couldn’t save the opt-in. Check the local voice setting.",visible:false};
+      if(!isOwner)this.guestConsent=actor;
       log("info","voice_control_opted_in");
-      return {content:"Voice controls are on for you only. NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions,visible:true};
+      const duration=isOwner?"while you host":"while you host this session";
+      return {content:"Voice controls are on for you "+duration+". NamBot may transcribe your short clips locally while music plays; it keeps neither audio nor transcripts. "+instructions,visible:true};
     }
     if(!this.available)return {content:"Local speech recognition is unavailable.",visible:false};
-    return {content:this.enabled?"Voice controls are on for you only. "+instructions
-      :"Voice controls are off. Choose Opt in to enable them in `/music voice-control`.",visible:true};
+    return {content:this.isOptedIn(actor)?"You’re opted in. "+instructions
+      :"Voice controls are off for you. Choose Opt in in `/music voice-control`.",visible:true};
   }
 
   private diagnostic(event:"voice_capture_started"|"voice_capture_empty"|"voice_control_no_match"){
@@ -67,13 +82,13 @@ export class VoiceControl {
     log("info",event);
   }
 
-  private async heard(channel:string){
-    if(this.busy||Date.now()<this.nextCapture||!this.enabled||!this.available)return;
-    const eligible=()=>this.enabled&&this.ownerInVoice(channel);
+  private async heard(speaker:string,channel:string){
+    if(this.busy||Date.now()<this.nextCapture||!this.available)return;
+    const eligible=()=>this.voice.hostId===speaker&&this.isOptedIn(speaker)&&this.memberInVoice(speaker,channel);
     if(!eligible())return;
-    const attempt=this.voice.prepareVoiceCommand(this.owner,eligible);
+    const attempt=this.voice.prepareVoiceCommand(speaker,eligible);
     if(!attempt)return;
-    if(attempt.host!==this.owner){attempt.close();return;}
+    if(attempt.host!==speaker){attempt.close();return;}
     this.busy=true;
     this.nextCapture=Date.now()+2500;
     try {

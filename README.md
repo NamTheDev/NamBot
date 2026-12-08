@@ -79,20 +79,21 @@ Authorized commands have independent cooldowns: status 5 seconds (shared across 
 
 Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of the Jellyfin Music folder. The NamBot account needs read/traverse access, and `ffmpeg` with `libopus` must be on the service PATH. No Jellyfin API key is needed.
 
-Only the configured owner can run music commands in the configured Discord server. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
+The configured owner runs normal music commands in the configured Discord server. A transferred host can use only host transfer and their own voice control settings. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
 
 - `/music search query`: Find an artist, album, or track. Query autocomplete shows matching tracks from the local index.
 - `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Choose a track from autocomplete or use a track ID returned by search to resolve multiple matches.
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
+- `/music transfer-host`: The current host can choose another human in the same voice channel. This transfers only session hosting, never owner privileges. No automatic handoff occurs; playback ends when the current host leaves.
 
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the owner leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
 ### Owner voice controls
 
-- In the configured server, open `/music voice-control`. Choose **Opt in**, **Opt out**, or **Status**. Direct voice control starts off; opt-in and opt-out persist locally across restarts in `state/voice-control`. No guest or other member is processed. Opting out cancels in-flight recognition immediately. The retired `/voice-suggestions` command and settings do not authorize direct voice commands.
-- Start music with `/music play` in a regular guild text channel while in a regular voice channel. Say only **skip**. A longer phrase, repetition, or negation is ignored. NamBot checks that the exact opted-in Discord account is also the host that started playback. It skips directly if that account is still eligible and the same track is playing, then acknowledges in the exact text channel where that track was requested. There are no DMs or fallback channels. If the origin cannot be verified or the bot cannot post there, it does not skip.
-- Whisper transcribes one bounded owner clip at a time while music plays; no language model classifies or acts on it. Temporary files use private RAM-backed storage and are removed afterward. Audio and transcripts are not retained, sent to a cloud service, or logged. Manual `/music skip` is still available.
+- In the configured server, open `/music voice-control`. Choose **Opt in**, **Opt out**, or **Status**. Direct voice control starts off. For the configured owner, opt-in and opt-out persist locally across restarts in `state/voice-control`. A transferred host must opt in individually for their current host session; consent is cleared on transfer or disconnect. Other members are not processed. Opting out cancels in-flight recognition immediately. The retired `/voice-suggestions` command and settings do not authorize direct voice commands.
+- Start music with `/music play` in a regular guild text channel while in a regular voice channel. Say only **skip**. A longer phrase, repetition, or negation is ignored. NamBot checks that the exact opted-in Discord account is also the current playback host. It skips directly if that account is still eligible and the same track is playing, then acknowledges in the exact text channel where that track was requested. There are no DMs or fallback channels. If the origin cannot be verified or the bot cannot post there, it does not skip.
+- Whisper transcribes one bounded host clip at a time while music plays; no language model classifies or acts on it. Temporary files use private RAM-backed storage and are removed afterward. Audio and transcripts are not retained, sent to a cloud service, or logged. Manual `/music skip` is still available.
 - Successful music commands in regular guild text channels are visible there. Authorization failures and errors remain private; output does not include paths or credentials.
 
 ### Optional Keep code command

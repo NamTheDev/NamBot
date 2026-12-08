@@ -3,7 +3,7 @@ import { createFunnelList } from "./funnel-command";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
-import { MusicCommands, musicCommand } from "./music-command";
+import { MusicCommands, isMusicAction, musicCommand } from "./music-command";
 import { VoiceControl, resolveVoiceAck } from "./voice-control";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
@@ -23,6 +23,7 @@ const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSigningKeyFile } = await loadConfig();
 const keepAccess: KeepCodeAccess | null = keepSigningKeyFile ? {guildId:guild,ownerId:owner,file:keepSigningKeyFile} : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
+const musicScope={owner,guild};
 const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
 const plainAutoresponses = Bun.env.AUTORESPONSE_ALLOW_PLAIN === "true";
 const autoresponses = await AutoResponses.open(fileURLToPath(new URL("../state/autoresponses.json", import.meta.url)), guild, plainAutoresponses).catch(()=>{
@@ -45,7 +46,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
   presence:codePresence(activity) });
 const voiceControl = new VoiceControl(music.voice, owner,
   voiceControlPreference(fileURLToPath(new URL("../state/voice-control",import.meta.url))),
-  channel=>client.guilds.cache.get(guild)?.voiceStates.cache.get(owner)?.channelId===channel,
+  (speaker,channel)=>client.guilds.cache.get(guild)?.voiceStates.cache.get(speaker)?.channelId===channel,
   resolveVoiceAck(client,guild),
 );
 function rotatePresence() {
@@ -230,15 +231,19 @@ client.on(Events.InteractionCreate, async i=>{
   }
   if (i.isButton() && !i.customId.startsWith("reveal:")) return;
   if(i.isChatInputCommand() && !["status","help","music"].includes(i.commandName)) return;
-  if(i.isChatInputCommand()&&i.commandName==="music"&&!guildCommandAccess(i,owner,guild)){
-    await i.reply(privateReply("Not authorized.")).catch(()=>{});
-    return;
-  }
-  const personal = i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
-  if (!authorized(i.user.id,i.guildId,personal,owner,guild)) {
-    log("warn", "authorization_denied");
-    await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral}).catch(()=>{});
-    return;
+  if(i.isChatInputCommand()&&i.commandName==="music"){
+    const musicAction=i.options.getSubcommand(false);
+    if(!isMusicAction(musicAction)||!music.may(i,musicScope,musicAction)){
+      await i.reply(privateReply("Not authorized.")).catch(()=>{});
+      return;
+    }
+  } else {
+    const personal=i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
+    if(!authorized(i.user.id,i.guildId,personal,owner,guild)){
+      log("warn","authorization_denied");
+      await i.reply(privateReply("Not authorized.")).catch(()=>{});
+      return;
+    }
   }
   if (i.isButton()) {
     const entry = reveals.take(i.customId,i.channelId,i.user.id);
@@ -262,7 +267,7 @@ client.on(Events.InteractionCreate, async i=>{
     if (i.commandName === "music") {
       command = "music " + i.options.getSubcommand();
       log("info", "command_started", {command});
-      const result = await music.run(i, guild, voiceControl);
+      const result = await music.run(i, musicScope, voiceControl);
       if(result.visible&&i.channel?.type===ChannelType.GuildText&&i.channel.guildId===guild){
         // Resolve the original private defer before sending a public follow-up.
         await i.editReply({content:"Posted in this channel.",allowedMentions:mentions});
@@ -299,8 +304,7 @@ client.on(Events.MessageCreate, message=>{
   }
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
-  if (!music.voice.channelId || state.guild.id !== music.voice.guildId) return;
-  if ((state.id === owner || state.id === client.user?.id) && state.channelId !== music.voice.channelId) music.voice.stop();
+  music.voice.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id);
 });
 for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.stop();client.destroy();process.exit(0);});
 log("info", "startup");

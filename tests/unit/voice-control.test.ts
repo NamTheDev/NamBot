@@ -43,18 +43,20 @@ function fixture(opts:{
   const trackOrigin={guild:"configured-guild",channel:"track-text"} as const;
   const requested:VoiceTextOrigin[]=[];
   const notices:VoiceTextOrigin[]=[];
-  const state={enabled:opts.enabled??true,inRoom:true,track:true,skips:0,captures:0,transcribed:0};
+  const state={enabled:opts.enabled??true,inRoom:true,track:true,host:"owner",skips:0,captures:0,transcribed:0};
   let active:AbortController|undefined;
-  const voice:Pick<MusicVoice,"onSpeaker"|"prepareVoiceCommand"|"privacyChanged">={
+  const voice:Pick<MusicVoice,"onSpeaker"|"onHostChanged"|"prepareVoiceCommand"|"privacyChanged"|"hostId"|"channelId">={
+    get hostId(){return state.host;},
+    get channelId(){return "voice";},
     privacyChanged(){active?.abort();},
     prepareVoiceCommand(speaker,eligible){
-      expect(speaker).toBe("owner");
+      expect(speaker).toBe(state.host);
       if(!eligible())return;
       const token=new AbortController();
       active=token;
       const valid=()=>state.track&&!token.signal.aborted&&eligible();
       return {
-        signal:token.signal,host:opts.host??"owner",origin:trackOrigin,valid,
+        signal:token.signal,host:opts.host??state.host,origin:trackOrigin,valid,
         async capture(){
           state.captures++;
           return [Buffer.from([0xf8,0xff,0xfe])];
@@ -72,7 +74,7 @@ function fixture(opts:{
   const app=new VoiceControl(voice,"owner",{
     enabled:()=>state.enabled,
     setEnabled(value){state.enabled=value;return true;},
-  },channel=>state.inRoom&&channel==="voice",async origin=>{
+  },(_speaker,channel)=>state.inRoom&&channel==="voice",async origin=>{
     requested.push(origin);
     opts.resolveOrigin?.();
     return opts.validOrigin===false?undefined:async()=>{notices.push(origin);};
@@ -84,15 +86,20 @@ function fixture(opts:{
     },
   });
   const speak=(speaker="owner",channel="voice")=>voice.onSpeaker!(speaker,channel);
-  return {app,speak,state,notices,requested,trackOrigin};
+  const transfer=(target:string)=>{
+    active?.abort();
+    state.host=target;
+    voice.onHostChanged?.();
+  };
+  return {app,speak,transfer,state,notices,requested,trackOrigin};
 }
 
 test("only the opted-in owner can skip and a single acknowledgement goes to that track's origin",async()=>{
   const f=fixture({enabled:false});
-  expect(f.app.configure("status").content).toContain("off");
+  expect(f.app.configure("status","owner").content).toContain("off");
   await f.speak();
   expect(f.state.captures).toBe(0);
-  expect(f.app.configure("opt-in").visible).toBe(true);
+  expect(f.app.configure("opt-in","owner").visible).toBe(true);
   await f.speak("guest");
   await f.speak("owner","different-voice-room");
   expect(f.state.captures).toBe(0);
@@ -139,7 +146,7 @@ test("opt-out immediately aborts a clip and invalidates a resulting command",asy
   const pending=f.speak();
   const signal=await started;
   expect(signal.aborted).toBe(false);
-  expect(f.app.configure("opt-out").visible).toBe(true);
+  expect(f.app.configure("opt-out","owner").visible).toBe(true);
   expect(signal.aborted).toBe(true);
   release("skip");
   await pending;
@@ -171,4 +178,25 @@ test("acknowledgement never falls back from the exact configured guild text rout
   permissions=true;
   await (await resolve({guild:"guild",channel:"track-text"}))!();
   expect(emitted).toEqual([{content:"Skipped the current track.",allowedMentions:{parse:[]}}]);
+});
+
+
+test("a transferred guest must opt in as host and loses that consent after another transfer",async()=>{
+  const f=fixture();
+  expect(f.app.configure("opt-in","guest").visible).toBe(false);
+  f.transfer("guest");
+  await f.speak("owner");
+  await f.speak("guest");
+  expect(f.state.captures).toBe(0);
+  expect(f.app.configure("opt-in","guest").visible).toBe(true);
+  expect(f.app.configure("status","guest").content).toContain("opted in");
+  f.transfer("owner");
+  f.transfer("guest");
+  expect(f.app.configure("status","guest").content).toContain("off");
+  await f.speak("guest");
+  expect(f.state.captures).toBe(0);
+  f.app.configure("opt-in","guest");
+  await f.speak("guest");
+  expect(f.state.captures).toBe(1);
+  expect(f.state.skips).toBe(1);
 });
