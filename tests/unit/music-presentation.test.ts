@@ -30,6 +30,7 @@ test("search preserves stable IDs without leaking media paths; queue distinguish
   expect(results.embeds[0]?.description).toContain("/music play");
   expect(results.embeds[0]?.fields).toBeUndefined();
   expect(results.embeds[0]?.description).toContain("**1. Fixture track 0**");
+  expect(results.embeds[0]?.description).toContain("**Year:** 2023 · **Disc:** 2 · **Track:** 4");
   expect(results.embeds[0]?.description).toContain("Track ID: `000000000000`");
   expect(results.embeds[0]?.description).not.toContain("**9. ");
   expect(JSON.stringify(results)).not.toContain("/private/path");
@@ -64,4 +65,14 @@ test("maximum-length descriptions preserve complete track IDs within Discord's l
   expect(search.embeds[0]!.description!.length).toBeLessThanOrEqual(4096);
   expect(queue.embeds[0]!.description!.length).toBeLessThanOrEqual(4096);
   expect(search.embeds[0]!.description).toContain("Track ID: `000000000007`");
+});
+
+test("a single Search match displays available tags as separate labeled lines", async () => {
+  const result = await musicPresentation("search", [base]);
+  expect(result.embeds[0]!.description).toContain(["**Artist:** Fixture artist","**Album:** Fixture album",
+    "**Duration:** 3:05","**Year:** 2023","**Disc:** 2","**Track:** 4"].join("\n"));
+  const missing = await musicPresentation("search", [{...base, year: undefined, disc: undefined, trackNumber: undefined}]);
+  expect(missing.embeds[0]!.description).not.toContain("**Year:**");
+  expect(missing.embeds[0]!.description).not.toContain("**Disc:**");
+  expect(missing.embeds[0]!.description).not.toContain("**Track:**");
 });
