@@ -234,8 +234,8 @@ client.on(Events.InteractionCreate, async i=>{
     if (i.commandName === "music") {
       command = "music " + i.options.getSubcommand();
       log("info", "command_started", {command});
-      const result = await music.run(i, guild);
-      await i.editReply({content: result, allowedMentions: mentions});
+      const result = await music.run(i, guild, owner);
+      await i.editReply({content: result, components: [], allowedMentions: mentions});
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
@@ -266,6 +266,7 @@ client.on(Events.MessageCreate, message=>{
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
   if (!music.voice.channelId || state.guild.id !== music.voice.guildId) return;
+  music.voice.privacyChanged();
   if ((state.id === owner || state.id === client.user?.id) && state.channelId !== music.voice.channelId) music.voice.stop();
 });
 for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.stop();client.destroy();process.exit(0);});
