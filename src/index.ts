@@ -3,7 +3,7 @@ import { createFunnelList } from "./funnel-command";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
-import { MusicCommands, isGuardedMusicAction, isMusicAction, musicCommand } from "./music-command";
+import { MusicCommands, isGuardedMusicAction, musicAction, musicCommand } from "./music-command";
 import { VoiceControl, resolveVoiceAck } from "./voice-control";
 import { voiceControlPreference } from "./voice-control-preference";
 import { commandChoices } from "./command-autocomplete";
@@ -142,7 +142,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music dashboard** — Open private music controls.\n**/music voice-control** — Opt in or out of spoken playback commands.\n**/autoresponse** — Manage saved automatic replies in this channel.";
+const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music dashboard** — Open private music controls.\n**/music voice-control usage** — See how spoken playback commands work.\n**/autoresponse** — Manage saved automatic replies in this channel.";
 function botStatus() {
   const m = process.memoryUsage();
   const cpu = process.cpuUsage();
@@ -262,13 +262,13 @@ client.on(Events.InteractionCreate, async i=>{
   if(i.isChatInputCommand() && !["status","help","music"].includes(i.commandName)) return;
   let musicGuard:ReturnType<MusicCommands["captureGuard"]>=undefined;
   if(i.isChatInputCommand()&&i.commandName==="music"){
-    const musicAction=i.options.getSubcommand(false);
-    if(!isMusicAction(musicAction)||!music.may(i,musicScope,musicAction)){
+    const action=musicAction(i);
+    if(!action||!music.may(i,musicScope,action)){
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
     }
     // Capture even an absent track/session before Discord's defer can yield.
-    musicGuard=music.captureGuard(musicAction);
+    musicGuard=music.captureGuard(action);
   } else {
     const personal=i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
     if(!authorized(i.user.id,i.guildId,personal,owner,guild)){
@@ -297,7 +297,8 @@ client.on(Events.InteractionCreate, async i=>{
   try {
     await i.deferReply({flags:MessageFlags.Ephemeral});
     if (i.commandName === "music") {
-      command = "music " + i.options.getSubcommand();
+      const group = i.options.getSubcommandGroup(false);
+      command = "music " + (group ? group + " " : "") + i.options.getSubcommand();
       log("info", "command_started", {command});
       const result = await music.run(i, musicScope, voiceControl, musicGuard);
       await deliverMusicReply(i, guild, result);

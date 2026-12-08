@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown, LabelBuilder, MessageFlags, ModalBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, escapeMarkdown, LabelBuilder, MessageFlags, ModalBuilder,
   StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
 } from "discord.js";
 import type {
@@ -102,7 +102,8 @@ export class MusicDashboard {
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
     if (!components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
-    const sent = await i.reply({ content: "**Music dashboard**\nOnly you can use this panel. It expires after 5 minutes.",
+    const sent = await i.reply({ embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
+      .setDescription("Only you can use this panel. It expires after 5 minutes.\nUse the **Voice control** menu for the **Usage** guide.")],
       components, flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
     const message = sent.resource?.message ?? await i.fetchReply();
     this.panels.set(token, { token, actor: i.user.id, channel: i.channelId, message: message.id,

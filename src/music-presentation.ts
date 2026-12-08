@@ -146,7 +146,9 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     const noun = action === "queue" ? "queued" : total === 1 ? "match" : "matches";
     const count = total + " " + noun + (total > MAX_RESULTS ? " · showing first " + MAX_RESULTS : "");
     return { embeds: [{
-      title: action === "queue" ? "Music queue" : "Music search results", color, description: count,
+      title: action === "queue" ? "Music queue" : "Music search results", color,
+      description: action === "search" ? count + "\nChoose a result in /music play, or use its track ID."
+        : !options.current && !total ? "Nothing is playing or queued." : count,
       ...(fields.length ? { fields } : {}),
     }] };
   }

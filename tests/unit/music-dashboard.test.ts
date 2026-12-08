@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ChannelType, MessageFlags } from "discord.js";
+import { ChannelType, MessageFlags, PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { MusicDashboard, type MusicDashboardActions, type MusicDashboardRequest } from "../../src/music-dashboard";
 
@@ -16,7 +16,10 @@ function mock(options: {
     responseId = "dashboard", value = "artist album", values = [], afterDefer } = options;
   const seen: TestEvent[] = [];
   const interaction = {
-    customId, guildId: guild, channelId: channel, channel: { type: ChannelType.GuildText },
+    customId, guildId: guild, channelId: channel,
+    appPermissions: new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks]),
+    channel: { type: ChannelType.GuildText, id: channel, guildId: guild,
+      send: async (payload: TestReply) => { seen.push({ kind: "send", payload }); } },
     user: { id: actor }, message: { id: source }, values,
     fields: { getTextInputValue: (field: string) => { expect(field).toBe("track-query"); return value; } },
     isButton: () => kind === "button", isStringSelectMenu: () => kind === "string",
@@ -25,7 +28,7 @@ function mock(options: {
     reply: async (payload: TestReply) => { seen.push({ kind: "reply", payload }); return { resource: { message: { id: responseId } } }; },
     deferReply: async (payload: TestReply) => { seen.push({ kind: "defer", payload }); afterDefer?.(); },
     editReply: async (payload: TestReply) => { seen.push({ kind: "edit", payload }); return { id: responseId }; },
-    followUp: async (payload: TestReply) => { seen.push({ kind: "followup", payload }); },
+    deleteReply: async () => { seen.push({ kind: "delete" }); },
     showModal: async (modal: { toJSON(): { custom_id: string; components?: unknown[] } }) => { seen.push({ kind: "modal", modal: modal.toJSON() }); },
   };
   return { interaction, seen };
@@ -48,7 +51,7 @@ function setup() {
     may: (_i, action) => allows && (!onlyVoice || action === "voice-control") && (action !== "play" || canPlay),
     guard: () => stamp,
     find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
-    run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: true }; },
+    run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: request.action !== "voice-control" }; },
   };
   const ui = new MusicDashboard("music-guild", reasons, () => now);
   const open = async () => {
@@ -112,7 +115,7 @@ test("Play/Search offer safe result slots and never accept track IDs that were n
     expect((await f.hit(mock({kind:"string",customId:select,source:"wrong-result",values:["0"]})))[0]?.kind).toBe("reply");
     expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:[TRACK]})))[0]?.kind).toBe("reply");
     const chosen=await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]}));
-    expect(chosen.map(event => event.kind)).toEqual(["defer", "edit", "followup"]);
+    expect(chosen.map(event => event.kind)).toEqual(["defer", "send", "delete"]);
     expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]})))[0]?.kind).toBe("reply");
   }
   expect(f.finds()).toBe(2);
@@ -130,8 +133,10 @@ test("a search-only actor cannot use its results to play, and voice mode accepts
   expect(f.calls).toHaveLength(0);
   expect((await f.hit(mock({kind:"string",customId:voice,values:["self-deafen-all"]})))[0]?.kind).toBe("reply");
   expect(JSON.stringify(payload?.components)).toContain('"value":"usage"');
-  await f.hit(mock({kind:"string",customId:voice,values:["opt-out"]}));
-  await f.hit(mock({kind:"string",customId:voice,values:["usage"]}));
+  for (const mode of ["opt-out", "usage"]) {
+    const reply=await f.hit(mock({kind:"string",customId:voice,values:[mode]}));
+    expect(reply.map(x=>x.kind)).toEqual(["defer", "edit"]);
+  }
   expect(f.calls.map(c=>c.request)).toEqual([
     {action:"voice-control",mode:"opt-out"},{action:"voice-control",mode:"usage"},
   ]);

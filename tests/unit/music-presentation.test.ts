@@ -27,7 +27,8 @@ test("playing and queued embeds include measured metadata and only actual positi
 test("search preserves stable IDs without leaking media paths; queue distinguishes current from next", async () => {
   const found = Array.from({ length: 10 }, (_, i) => ({ ...base, id: i.toString(16).padStart(12, "0"), title: "Fixture track " + i }));
   const results = await musicPresentation("search", found);
-  expect(results.embeds[0]?.description).toBe("10 matches · showing first 8");
+  expect(results.embeds[0]?.description).toContain("10 matches · showing first 8");
+  expect(results.embeds[0]?.description).toContain("/music play");
   expect(results.embeds[0]?.fields).toHaveLength(8);
   expect(results.embeds[0]?.fields?.[0]?.value).toContain("Track ID: 000000000000");
   expect(JSON.stringify(results)).not.toContain("/private/path");
