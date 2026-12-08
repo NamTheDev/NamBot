@@ -1,6 +1,6 @@
 # NamBot
 
-Private Discord bot using Bun, TypeScript and discord.js.
+A Discord bot built with Bun, TypeScript, and discord.js. Bend 2 handles its decision rules.
 
 ## AI Disclaimer
 
