@@ -29,7 +29,7 @@ The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when con
 
 ## Presence
 
-NamBot explicitly advertises Online with a randomly rotating quoted custom meme status every 15 seconds. The 100 phrases are curated locally, without external APIs; the rotation mixes classic memes with newer picks. See the [2026 source notes](docs/status-sources.md) for documented origin evidence and a dedicated meme-database entry per 2026 pick. Discord client display may differ from actual gateway connectivity.
+NamBot advertises Online and shows a random quoted line from the local roster in [`src/presence.ts`](src/presence.ts) every 15 seconds. Edit that roster to change the text. It skips the previous line without rebuilding the list and makes no external requests or model calls. Use distinct, short, single-line text; no wiki or other source is required. Discord client display may differ from actual gateway connectivity.
 
 ## Development conventions
 
