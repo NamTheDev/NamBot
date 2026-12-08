@@ -33,8 +33,15 @@ export async function keepCodeText(
   }
   try {
     const code = issueKeepCode((await read(access.file)).trim());
-    return "One-time Keep workspace creation code (expires in 10 minutes):\n\n`" + code +
-      "`\n\nEnter it in **Settings → Cloud Sync → Create a workspace** at <https://namthedev.github.io/keep/>.";
+    return [
+      "One-time Keep workspace creation code (expires in 10 minutes):",
+      "",
+      "```",
+      code,
+      "```",
+      "",
+      "Enter it in **Settings → Cloud Sync → Create a workspace** at <https://namthedev.github.io/keep/>.",
+    ].join("\n");
   } catch {
     return "Keep’s creation code is unavailable.";
   }
