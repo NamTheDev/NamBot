@@ -152,11 +152,16 @@ export class MusicCommands {
     const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
     if(channel?.type!==ChannelType.GuildVoice)return reply("Join a regular voice channel first.");
     const me=i.guild.members.me??await i.guild.members.fetchMe();
-    if(!channel.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
+    if(!this.may(i,scope,"play"))return reply("Not authorized.");
+    const current=i.guild.voiceStates.cache.get(i.user.id)?.channel;
+    if(current?.type!==ChannelType.GuildVoice||current.id!==channel.id){
+      return reply("Your voice channel changed. Run Play again.");
+    }
+    if(!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return reply("I need View Channel, Connect, and Speak in your voice channel.");
     }
     const origin=i.channel?.type===ChannelType.GuildText?{guild:i.guildId,channel:i.channel.id}:undefined;
-    const status=await this.voice.enqueue(channel,first,{host:i.user.id,receive:control.available,origin});
+    const status=await this.voice.enqueue(current,first,{host:i.user.id,receive:control.available,origin});
     if(status==="started"){
       const tip=control.available&&origin
         ?control.enabled?"\nVoice controls are on. Say “skip” while this track plays.":"\nUse /music voice-control to opt in to voice controls."
