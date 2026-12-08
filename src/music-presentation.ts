@@ -47,14 +47,20 @@ function opaqueId(track: Track) {
 function compact(track: Track): string {
   return [display(track.artist, 120), display(track.album, 120), minutes(track.durationSeconds)].filter(Boolean).join(" · ");
 }
+type Detail = [label: string, value: string];
+function releaseDetails(track: Track): Detail[] {
+  return [["Year", numeric(track.year, 1000, 9999)],
+    ["Disc", numeric(track.disc, 1, 999)], ["Track", numeric(track.trackNumber, 1, 999)]];
+}
+function formatDetails(rows: readonly Detail[], separator: string): string {
+  return rows.filter(([, value]) => value).map(([label, value]) => "**" + label + ":** " + value).join(separator);
+}
 function metadata(track: Track, position?: number): string {
-  const rows = [
+  return formatDetails([
     ["Artist", display(track.artist, 135)], ["Album", display(track.album, 135)],
-    ["Duration", minutes(track.durationSeconds)], ["Year", numeric(track.year, 1000, 9999)],
-    ["Disc", numeric(track.disc, 1, 999)], ["Track", numeric(track.trackNumber, 1, 999)],
+    ["Duration", minutes(track.durationSeconds)], ...releaseDetails(track),
     ["Queue position", numeric(position, 1, 25)],
-  ];
-  return rows.filter(([, value]) => value).map(([label, value]) => "**" + label + ":** " + value).join("\n");
+  ], "\n");
 }
 async function presentCover(embed: APIEmbed, track: Track | undefined, root: string | undefined, topMatch = false): Promise<MusicPresentation> {
   const cover = root && track ? await albumCover(root, track) : undefined;
@@ -153,7 +159,10 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     }
     for (const [index, track] of tracks.slice(0, MAX_RESULTS).entries()) {
       const id = search ? opaqueId(track) : "";
-      blocks.push(["**" + (index + 1) + ". " + title(track) + "**", compact(track),
+      const single = search && total === 1;
+      const detail = single ? metadata(track) : compact(track);
+      const release = search && !single ? formatDetails(releaseDetails(track), " · ") : "";
+      blocks.push(["**" + (index + 1) + ". " + title(track) + "**", detail, release,
         id ? "Track ID: `" + id + "`" : ""].filter(Boolean).join("\n"));
     }
     const embed: APIEmbed = { title: search ? "Music search results" : "Music queue", color, description: blocks.join("\n\n") };
