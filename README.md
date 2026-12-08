@@ -30,7 +30,7 @@ The configured guild holds protected slash commands `/host-status`, `/mc`, `/fir
 
 ## Presence
 
-NamBot explicitly advertises Online with a randomly rotating quoted custom meme status every 15 seconds. The 100 phrases are curated locally, without external APIs; some are classic memes rather than recent trends. Discord client display may differ from actual gateway connectivity.
+NamBot explicitly advertises Online with a randomly rotating quoted custom meme status every 15 seconds. The 100 phrases are curated locally, without external APIs; the rotation mixes classic memes with newer picks. See the [2026 source notes](docs/status-sources.md) for dated coverage and future curation. Discord client display may differ from actual gateway connectivity.
 
 ## Development conventions
 
