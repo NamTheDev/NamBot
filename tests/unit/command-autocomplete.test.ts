@@ -16,31 +16,26 @@ function input(p:{
   } as unknown as AutocompleteInteraction;
 }
 
-test("only the configured owner and guild install can autocomplete; negative routes do not query either source",()=>{
+test("only the configured owner and guild install can autocomplete; negative routes do not query the music index",()=>{
   let calls=0;
-  const source={music:()=>{calls++;return [];},autoresponse:()=>{calls++;return [];}};
+  const source={music:()=>{calls++;return [];}};
   for(const options of [
     {user:"guest"},{guild:"other"},{commandGuild:"other"},{install:"other"},{channelGuild:"other"},
   ]) {
     expect(commandChoices(input(options),"owner","guild",source)).toEqual([]);
-    expect(commandChoices(input({...options,command:"autoresponse",action:"remove",field:"trigger"}),"owner","guild",source)).toEqual([]);
   }
   expect(calls).toBe(0);
 });
 
-test("dispatch limits music to play and rules to same-channel remove/toggle",()=>{
+test("only music play can autocomplete",()=>{
   const calls:string[]=[];
   const source={
     music:(q:string)=>{calls.push("music:"+q);return [{name:"Some song",value:"opaque-id"}];},
-    autoresponse:(c:string,q:string)=>{calls.push("rule:"+c+":"+q);return [{name:"Some trigger",value:"some-trigger"}];},
   };
   expect(commandChoices(input(),"owner","guild",source)).toEqual([{name:"Some song",value:"opaque-id"}]);
   expect(commandChoices(input({action:"search"}),"owner","guild",source)).toEqual([]);
   expect(commandChoices(input({action:"skip"}),"owner","guild",source)).toEqual([]);
   expect(commandChoices(input({field:"another"}),"owner","guild",source)).toEqual([]);
-  const rule={command:"autoresponse",field:"trigger",channel:"rules-channel"};
-  expect(commandChoices(input({...rule,action:"remove"}),"owner","guild",source)).toEqual([{name:"Some trigger",value:"some-trigger"}]);
-  expect(commandChoices(input({...rule,action:"toggle"}),"owner","guild",source)).toHaveLength(1);
-  expect(commandChoices(input({...rule,action:"create"}),"owner","guild",source)).toEqual([]);
-  expect(calls).toEqual(["music:som","rule:rules-channel:som","rule:rules-channel:som"]);
+  expect(commandChoices(input({command:"autoresponse",action:"remove",field:"trigger"}),"owner","guild",source)).toEqual([]);
+  expect(calls).toEqual(["music:som"]);
 });

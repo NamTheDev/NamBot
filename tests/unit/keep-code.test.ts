@@ -1,7 +1,8 @@
 import {expect,test} from "bun:test";
 import {createHmac} from "node:crypto";
-import {MessageFlags,type InteractionReplyOptions} from "discord.js";
-import {keepCodeCommand,keepCodeText,replyKeepCode,issueKeepCode} from "../../src/keep-code";
+import {ApplicationIntegrationType as Install,InteractionContextType as Context,MessageFlags,type InteractionReplyOptions} from "discord.js";
+import {keepCodeText,replyKeepCode,issueKeepCode} from "../../src/keep-code";
+import {replyOwnerControl,replyOwnerMenu,type Operations} from "../../src/owner-commands";
 
 const access={guildId:"guild",ownerId:"owner",file:"/local/key"};
 const key="a".repeat(64);
@@ -14,7 +15,7 @@ test("only the exact owner in the configured guild can issue codes",async()=>{
   expect(issued[0]?.match(pattern)?.[0]).toBeDefined();
   expect(issued[1]?.match(pattern)?.[0]).toBeDefined();
   expect(issued[0]?.match(pattern)?.[0]).not.toBe(issued[1]?.match(pattern)?.[0]);
-  for(const context of [{guildId:"guild",userId:"friend"},{guildId:"guild",userId:"stranger"},{guildId:"wrong",userId:"owner"},{guildId:null,userId:"friend"}]){
+  for(const context of [{guildId:"guild",userId:"friend"},{guildId:"guild",userId:"stranger"},{guildId:"wrong",userId:"owner"},{guildId:null,userId:"friend"},{guildId:null,userId:"owner"}]){
     expect(await keepCodeText(context,access,read)).toBe("Not authorized.");
   }
   expect(await keepCodeText({guildId:"guild",userId:"owner"},null,read)).toBe("Not authorized.");
@@ -35,10 +36,30 @@ test("malformed or missing files never leak content",async()=>{
     expect(await keepCodeText(context,access,read)).toBe("Keep’s creation code is unavailable.");
   }
 });
-test("reply contains exactly one token-only code fence and stays ephemeral with no mentions or Reveal",async()=>{
+test("the owner-menu button issues one token-only code fence, ephemerally with no mentions or Reveal",async()=>{
   const replies:InteractionReplyOptions[]=[];
-  const interaction={guildId:"guild",user:{id:"owner"},reply:async(value:InteractionReplyOptions)=>{replies.push(value);}};
-  await replyKeepCode(interaction,access,async()=>key);
+  const g={guildId:"guild",user:{id:"owner"},context:Context.Guild,commandGuildId:"guild",authorizingIntegrationOwners:{[Install.GuildInstall]:"guild"}};
+  const dm={guildId:null,user:{id:"owner"},context:Context.BotDM,commandGuildId:null,authorizingIntegrationOwners:{[Install.UserInstall]:"owner"}};
+  let reads=0;
+  const operations:Operations={"keep-code":i=>replyKeepCode(i,access,async()=>{reads++;return key;})};
+  const methods={
+    reply:async(value:InteractionReplyOptions)=>{replies.push(value);},
+    deferReply:async()=>{}, editReply:async()=>{}, followUp:async()=>{},
+  };
+  await replyOwnerMenu({...g,...methods},"owner","guild",operations);
+  expect(JSON.stringify(replies.pop())).toContain("owner:keep-code");
+  await replyOwnerMenu({...dm,...methods},"owner","guild",operations);
+  expect(JSON.stringify(replies.pop())).not.toContain("owner:keep-code");
+  await replyOwnerMenu({...g,...methods},"owner","guild",{});
+  expect(JSON.stringify(replies.pop())).not.toContain("owner:keep-code");
+  for(const ctx of [dm,{...dm,context:Context.PrivateChannel},
+    {...g,user:{id:"other"}},{...g,authorizingIntegrationOwners:{[Install.UserInstall]:"owner"}}]){
+    await replyOwnerControl({...ctx,...methods,customId:"owner:keep-code"},"owner","guild",operations);
+    expect(replies.pop()).toMatchObject({content:expect.not.stringMatching(pattern),flags:MessageFlags.Ephemeral});
+  }
+  expect(reads).toBe(0);
+  await replyOwnerControl({...g,...methods,customId:"owner:keep-code"},"owner","guild",operations);
+  expect(reads).toBe(1);
   expect(replies).toHaveLength(1);
   const reply=replies[0]!;
   expect(reply).toEqual({content:expect.stringMatching(pattern),flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
@@ -55,5 +76,4 @@ test("reply contains exactly one token-only code fence and stays ephemeral with 
     "",
     "Enter it in **Settings → Cloud Sync → Create a workspace** at <https://namthedev.github.io/keep/>.",
   ]);
-  expect(keepCodeCommand.toJSON().name).toBe("keep-code");
 });

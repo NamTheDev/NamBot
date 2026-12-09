@@ -1,6 +1,6 @@
 # NamBot
 
-A Discord bot for home server management, music playback, and chat automation.
+A Discord bot for home server management and Discord music playback.
 
 Built with Bun, TypeScript, and discord.js, with Bend 2 for decision rules.
 
@@ -14,48 +14,27 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register ordinary commands globally, the owner menu and optional Keep code in the configured guild, and the same owner menu for User Install when available.
+Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register ordinary commands globally, the owner menu in the configured guild, and the same owner menu for User Install when available.
 
 ## Commands
 
-- `/owner`: one private menu for host status, Minecraft, Firefox, Funnel, and system maintenance.
+- `/owner`: one private menu for host status, Minecraft, Firefox, Funnel, system maintenance, and optional Keep workspace codes.
 - `/status minecraft`: Minecraft container state, health and resources.
 - `/status bot`: NamBot uptime, gateway latency and process resources.
 - `/help`: display the command guide.
-- `/autoresponse`: manage saved exact-match replies in the current channel.
 
-Command replies are private. Music playback notices appear in the active regular voice channel’s chat. Automatic replies go only to the channel of their saved rule. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
+Command replies are private. Music playback notices appear in the active regular voice channel’s chat. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
 
 Only the exact configured owner can start commands; Administrator does not bypass that check. In the configured guild, use `/owner` from the Guild Install. In a bot DM or a private channel that supports personal apps, use `/owner` from your own User Install. The bot rechecks the user ID and the authorizing installation on every click. The guild menu defaults disabled for regular members. Discord may still show its name to Administrators; if the configured owner is not an Administrator, an authorized server manager can grant access under **Server Settings → Integrations → NamBot**.
 
-The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when configured), **List public links** (read-only), and **Update & reboot** (when configured). Every result is private and has no Reveal. Keep’s workspace creation command stays separate as `/keep-code` in the configured guild. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is root-equivalent.
+The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when configured), **List public links** (read-only), and **Update & reboot** (when configured). Every result is private and has no Reveal. **Create Keep code** appears only in the configured guild when signing is set up; it issues a ten-minute workspace creation code privately. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is root-equivalent.
 
 ## Presence
 
 NamBot advertises Online and displays a random one-line way to say “Life is good” from 20 languages in [`src/presence.ts`](src/presence.ts) every 15 seconds. It sends the raw code without surrounding quotes and skips immediate repeats. The snippets are display-only: they are never executed, downloaded, or generated at runtime.
 
-## Automatic replies
-
-Only the configured owner can manage rules, only in the configured server. Each rule is local to the channel where it was created:
-
-- `/autoresponse create trigger:<phrase> reply:<text>` saves an enabled rule. Triggers match the whole message, ignoring case and repeated spaces.
-- `/autoresponse remove trigger:<phrase>` removes the rule.
-- `/autoresponse list` shows the channel’s saved trigger names and on/off states.
-- `/autoresponse toggle trigger:<phrase> enabled:<true|false>` changes a rule without deleting it. Remove and toggle suggest triggers only from the current channel.
-
-By default, the phrase must follow a direct NamBot mention. For plain phrases too, enable **Message Content Intent** in the bot’s Discord Developer Portal and set `AUTORESPONSE_ALLOW_PLAIN=true` locally before restarting. Discord may provide content from other visible guild channels when that intent is enabled; NamBot skips channels without active rules before reading the content. Bot, webhook and system messages are ignored. There are no preconfigured rules. A person can receive at most one automatic reply per channel per 30 seconds in a running process, and the reply does not ping anyone. Rule state is stored locally in `state/autoresponses.json`; incoming messages are not written there.
-
-TypeScript handles Discord, normalized rule lookup, cooldown clocks and atomic storage. The [Bend policy](src/bend/autoresponse/Policy.bend) returns Reply or Ignore; the [laws](src/bend/autoresponse/LAWS.bend) cover bot, cooldown, disabled and missing rules, and the plain-message opt-in. The runtime imports the generated JavaScript module; only development and CI need Bend 2.0.39.
-
-```bash
-bun run check:bend
-```
-
-The check verifies the proofs and compiled modules for each Bend feature, and rejects deliberately broken bot-message and owner-access guards.
-
 ## Bend policies
 
-- `src/bend/autoresponse/`: eligibility to reply to a message.
 - `src/bend/commands/`: Discord command permissions, Reveal access, owner operation gating, and command cooldowns.
 - `src/bend/maintenance/`: server update confirmation, startup notices, and maintenance report validation and routing.
 - `src/bend/minecraft/`: container actions for the Minecraft toggle.
@@ -87,30 +66,25 @@ Authorized commands have independent cooldowns: status 5 seconds (shared across 
 
 Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of the Jellyfin Music folder. The NamBot account needs read/traverse access, and `ffmpeg` with `libopus` must be on the service PATH. No Jellyfin API key is needed.
 
-The configured owner runs normal music commands in the configured Discord server. A transferred host can use only host transfer and their own voice control settings. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
+The configured owner runs normal music commands in the configured Discord server. A transferred host can use host transfer, not owner playback controls. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
 
 - `/music search`: Browse a private list of albums and choose one from the dropdown. Pick a numbered track for its full details and local cover when available. **Add to queue** starts that track if playback is idle and you are in voice, or queues it if NamBot is already playing in your voice channel. Looking at a track alone never plays it.
 - `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Choose a track from autocomplete or use a track ID returned by search to resolve multiple matches.
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 - `/music transfer-host`: The current host can choose another human in the same voice channel. This transfers only session hosting, never owner privileges. No automatic handoff occurs; playback ends when the current host leaves.
 
-- `/music dashboard`: Open a private native Discord panel for available music actions. Only the person who opened the panel can use it. There is no bot-imposed countdown; opening a new panel replaces only that person’s previous one. If Discord dismisses it or NamBot restarts, open a new panel. Existing slash commands remain available. Only the owner can use ordinary playback controls; a transferred host can open their own panel for voice settings and transfer.
+- `/music dashboard`: Open a private native Discord panel for available music actions. Only the person who opened the panel can use it. There is no bot-imposed countdown; opening a new panel replaces only that person’s previous one. If Discord dismisses it or NamBot restarts, open a new panel. Existing slash commands remain available. Only the owner can use ordinary playback controls; a transferred host can open their own panel for host transfer.
 
 Play and queue confirmations put available artist, album, duration and track metadata in a Markdown embed description, with a full-size local cover when available. The album browser and Queue use Markdown descriptions too. A selected Search track has labeled metadata, including available release, recorded and tagged dates, album artist, genre and composer, plus its local cover when available. Dates are preserved only as tagged: the server never treats a file’s creation timestamp as a music date. Track IDs remain available as an optional way to select an exact result. All music slash and dashboard replies are private. Once a track actually starts, including queued tracks, NamBot posts Now Playing only in the active regular voice channel’s text chat if it can view and send messages there. It never posts to a fallback channel.
 
 The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the current playback host leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
-### Owner voice controls
+NamBot joins self-deafened: it plays music but does not listen to voice chat.
 
-- In the configured server, open `/music voice-control`. Choose **Opt in**, **Opt out**, or **Status**. Direct voice control starts off. For the configured owner, opt-in and opt-out persist locally across restarts in `state/voice-control` and never transfer to a different configured owner. A transferred host must opt in individually for their current host session; consent is cleared on transfer or disconnect. Other members are not processed. Opting out cancels in-flight recognition immediately. The retired `/voice-suggestions` command and settings do not authorize direct voice commands.
-- Start music with `/music play` or **Add to queue** while in a regular voice channel. Say only **skip**. A longer phrase, repetition, or negation is ignored. NamBot checks that the exact opted-in Discord account is also the current playback host. It skips directly if that account is still eligible and the same track is playing, then acknowledges in the active voice channel’s text chat. There are no DMs or fallback channels. If the active voice chat cannot be verified or the bot cannot post there, it does not skip.
-- Whisper transcribes one bounded host clip at a time while music plays; no language model classifies or acts on it. Temporary files use private RAM-backed storage and are removed afterward. Audio and transcripts are not retained, sent to a cloud service, or logged. Manual `/music skip` is still available.
-- Music command replies and errors stay private. Actual playback notices go only to the voice channel’s text chat. Output does not include paths or credentials.
+## Keep workspace codes
 
-### Optional Keep code command
-
-Set `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable `/keep-code`. It is registered only in the configured guild, and only the exact configured owner can use it. Former friend access is retired; pairing codes can still be shared to join an existing workspace. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent as a standalone, token-only code block in an ephemeral reply without Reveal. Instructions and the Keep link stay outside the block. No code-issuing endpoint exists on the public Keep API. Keep the signing-key file readable only by the bot’s service account, and never post issued codes in a public channel. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
+Set `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable **Create Keep code** in `/owner`. The button is available only to the exact configured owner in the approved guild, not in DMs. Former friend access is retired; pairing codes can still be shared to join an existing workspace. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent as a standalone, token-only code block in an ephemeral reply without Reveal. Instructions and the Keep link stay outside the block. No code-issuing endpoint exists on the public Keep API. Keep the signing-key file readable only by the bot’s service account, and never post issued codes in a public channel. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
 
 ### Optional remote Firefox button
 

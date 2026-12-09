@@ -2,7 +2,7 @@ import { MusicPolicy, bit } from "./policy/decisions";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
-  AudioPlayerStatus, EndBehaviorType, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel,
+  AudioPlayerStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel,
   NoSubscriberBehavior, StreamType, VoiceConnectionStatus,
 } from "@discordjs/voice";
 import type { AudioPlayer, VoiceConnection } from "@discordjs/voice";
@@ -10,7 +10,6 @@ import type { VoiceChannel } from "discord.js";
 import { validateTrack } from "./music-library";
 import type { Track } from "./music-library";
 import { log } from "./logger";
-import { captureOpus } from "./voice-audio";
 
 const MAX_QUEUE = 25;
 const IDLE_MS = 30_000;
@@ -22,7 +21,7 @@ export function ffmpegArgs(path: string, format: string) {
 }
 
 export type VoiceChatTarget = Readonly<{ guild: string; channel: string; valid():boolean }>;
-export type PlaybackRequest = Readonly<{ host: string; receive: boolean }>;
+export type PlaybackRequest = Readonly<{ host: string }>;
 
 type Session = {
   channel: string;
@@ -39,23 +38,16 @@ type Session = {
   track?: Track;
   child?: ChildProcess;
   idle?: ReturnType<typeof setTimeout>;
-  onSpeaking?: (speaker:string)=>void;
 };
 
-export interface VoiceAttempt {
-  readonly signal: AbortSignal;
-  readonly host: string;
-  readonly chat: VoiceChatTarget;
-  valid(): boolean;
-  skip(): boolean;
-  capture(): Promise<Buffer[]|undefined>;
-  close(): void;
+// Join only to send music. NamBot never subscribes to incoming audio.
+export function playbackJoinOptions(channel:VoiceChannel) {
+  return {channelId:channel.id,guildId:channel.guild.id,adapterCreator:channel.guild.voiceAdapterCreator,
+    selfDeaf:true,selfMute:false,daveEncryption:true};
 }
+
 export class MusicVoice {
   private session?: Session;
-  private attempt?: VoiceAttempt;
-  onSpeaker?: (speaker:string,channel:string)=>Promise<void>;
-  onHostChanged?: ()=>void;
   onTrackPlaying?: (track:Track,chat:VoiceChatTarget)=>Promise<void>;
   constructor(private readonly root: string | undefined) {}
   get channelId() { return this.session?.channel; }
@@ -71,11 +63,9 @@ export class MusicVoice {
   transferHost(actor:string,target:string){
     const s=this.session;
     if(!s?.track||!s.ready||s.host!==actor||!target||target===actor)return false;
-    this.attempt?.close();
     s.host=target;
     s.hostGuard=Symbol();
     s.trackGuard=Symbol();
-    this.onHostChanged?.();
     return true;
   }
 
@@ -86,7 +76,7 @@ export class MusicVoice {
 
   async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {
     if(!this.root||!request.host)return "unavailable";
-    const {host,receive}=request;
+    const {host}=request;
     let s = this.session;
     const action=MusicPolicy.voice_enqueue(bit(!!s && s.channel!==channel.id),
       bit(!!s && s.queue.length>=MAX_QUEUE),bit(!!s && (!s.ready || !!s.track))).$;
@@ -99,21 +89,11 @@ export class MusicVoice {
       return await this.advance(s) ? "started" : "unavailable";
     }
 
-    const connection = joinVoiceChannel({
-      channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator,
-      selfDeaf: !receive, selfMute: false, daveEncryption: true,
-    });
+    const connection = joinVoiceChannel(playbackJoinOptions(channel));
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
     s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: [track], ready: false, generation: 0 };
     const current = s;
     this.session = current;
-    if(receive){
-      current.onSpeaking=speaker=>{
-        if(this.session===current&&current.ready&&current.player.state.status===AudioPlayerStatus.Playing)
-          void this.onSpeaker?.(speaker,current.channel);
-      };
-      connection.receiver.speaking.on("start",current.onSpeaking);
-    }
     player.on("error", () => log("warn", "music_player_error"));
     player.on("stateChange",(_old,state)=>{
       if(state.status===AudioPlayerStatus.Playing)this.trackPlaying(current,state.resource.metadata);
@@ -146,35 +126,6 @@ export class MusicVoice {
     }
   }
 
-  prepareVoiceCommand(speaker:string, eligible:()=>boolean):VoiceAttempt|undefined {
-    const s=this.session;
-    if(this.attempt||!s?.track||s.host!==speaker||s.connection.joinConfig.selfDeaf||
-      s.player.state.status!==AudioPlayerStatus.Playing)return;
-    const chat=this.chatTarget(s,()=>s.host===speaker&&eligible());
-    if(!chat.valid())return;
-    const generation=s.generation, controller=new AbortController();
-    let started=false;
-    const valid=()=>!controller.signal.aborted&&this.attempt===attempt&&chat.valid()&&
-      s.generation===generation&&!!s.track&&s.player.state.status===AudioPlayerStatus.Playing;
-    const attempt:VoiceAttempt={
-      signal:controller.signal,host:s.host,chat,valid,
-      skip:()=>valid()&&this.skip(),
-      capture:async()=>{
-        if(started||!valid())return;
-        started=true;
-        const stream=s.connection.receiver.subscribe(speaker,{end:{behavior:EndBehaviorType.AfterSilence,duration:450}});
-        return await captureOpus(stream,valid,controller.signal);
-      },
-      close:()=>{if(this.attempt===attempt)this.attempt=undefined;controller.abort();}
-    };
-    this.attempt=attempt;
-    return attempt;
-  }
-
-  privacyChanged() {
-    if(this.attempt&&!this.attempt.valid())this.attempt.close();
-  }
-
   snapshot() {
     const s = this.session;
     return { current: s?.track, queue: s?.queue.slice() ?? [] };
@@ -192,8 +143,6 @@ export class MusicVoice {
     const s = this.session;
     if (!s) return false;
     this.session = undefined;
-    this.onHostChanged?.();
-    if(s.onSpeaking)s.connection.receiver.speaking.off("start",s.onSpeaking);
     if (s.idle) clearTimeout(s.idle);
     this.clearTrack(s);
     s.player.stop(true);
@@ -217,7 +166,6 @@ export class MusicVoice {
   }
 
   private clearTrack(s: Session) {
-    this.attempt?.close();
     s.generation++;
     const child = s.child;
     s.child = undefined;

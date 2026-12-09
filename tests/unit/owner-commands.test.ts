@@ -14,14 +14,14 @@ const invalid=[
 ];
 const actions = ["host","mc","firefox","funnel-list","update"] as const;
 
-test("registers one generic owner name for each install and retires old standalone ops, except the guild Keep code",()=>{
+test("registers one generic owner name for each install and retires old standalone ops including Keep code",()=>{
   expect(guildOwnerCommand.toJSON()).toMatchObject({name:"owner",default_member_permissions:"0",options:[]});
   expect(privateOwnerCommand.toJSON()).toMatchObject({name:"owner",integration_types:[Install.UserInstall],contexts:[Context.BotDM,Context.PrivateChannel],options:[]});
   for(const name of ["host-status","mc","firefox","funnel","update-system","update-server"]){
     expect(isFormerOwnerCommand(name)).toBe(true);
     expect(staleGlobalCommands.has(name)).toBe(true);
   }
-  expect(isFormerOwnerCommand("keep-code")).toBe(false);
+  expect(isFormerOwnerCommand("keep-code")).toBe(true);
   expect(staleGlobalCommands.has("keep-code")).toBe(true);
   expect(isFormerOwnerCommand("status")).toBe(false);
 });

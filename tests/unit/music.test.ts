@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findTracks, MusicLibrary, scanMusic, validateTrack } from "../../src/music-library";
 import { musicAction, musicCommand, MusicCommands } from "../../src/music-command";
-import { ApplicationCommandOptionType, ApplicationIntegrationType, ChannelType, InteractionContextType, type ChatInputCommandInteraction } from "discord.js";
+import { ApplicationCommandOptionType, ApplicationIntegrationType, ChannelType, InteractionContextType, type ChatInputCommandInteraction, type VoiceChannel } from "discord.js";
 import { AudioPlayerStatus, VoiceConnectionStatus } from "@discordjs/voice";
-import { ffmpegArgs, MusicVoice } from "../../src/music-voice";
+import { ffmpegArgs, MusicVoice, playbackJoinOptions } from "../../src/music-voice";
 
 let folder: string;
 let root: string;
@@ -70,7 +70,7 @@ describe("Jellyfin music", () => {
     await expect(scanMusic(".")).rejects.toThrow("invalid_music_directory");
   });
   test("exposes the intended subcommands and a harmless empty playback state", () => {
-    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "queue", "skip", "stop", "voice-control", "transfer-host", "dashboard"]);
+    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "queue", "skip", "stop", "transfer-host", "dashboard"]);
     const voice = new MusicVoice(root);
     expect(voice.snapshot()).toEqual({ current: undefined, queue: [] });
     expect(voice.skip()).toBe(false);
@@ -91,13 +91,9 @@ test("music enqueues in the current voice channel without binding notification t
   const music=new MusicCommands(root);
   const joined:string[]=[];
   music.voice.enqueue=async (channel,_track,request)=>{
-    expect(request).toEqual({host:"owner",receive:true});
+    expect(request).toEqual({host:"owner"});
     joined.push(channel.id);
     return joined.length===1?"started":"queued";
-  };
-  const control={
-    available:true,enabled:true,
-    configure:(_mode:unknown)=>({content:"Voice controls are on.",visible:true}),
   };
   function command(kind:string,id="text-a",query="my song"){
     return {inCachedGuild:()=>true,isChatInputCommand:()=>true,guildId:"guild",commandGuildId:"guild",context:InteractionContextType.Guild,
@@ -110,38 +106,15 @@ test("music enqueues in the current voice channel without binding notification t
       },
     } as unknown as ChatInputCommandInteraction;
   }
-  const play=await music.run(command("play"),{owner:"owner",guild:"guild"},control);
+  const play=await music.run(command("play"),{owner:"owner",guild:"guild"});
   expect(play.visible).toBe(true);
   expect(play.content).toContain("My Song");
   expect(play.content).not.toContain(root);
-  expect((await music.run(command("play","text-b"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
+  expect((await music.run(command("play","text-b"),{owner:"owner",guild:"guild"})).visible).toBe(true);
   expect(joined).toEqual(["active-voice","active-voice"]);
-  expect((await music.run(command("search"),{owner:"owner",guild:"guild"},control)).visible).toBe(false);
-  expect((await music.run(command("queue"),{owner:"owner",guild:"guild"},control)).visible).toBe(true);
-  expect((await music.run(command("play"),{owner:"owner",guild:"other-guild"},control)).visible).toBe(false);
-});
-
-
-test("voice attempts bind the exact playback host and generation without initiating audio",()=>{
-  const voice=new MusicVoice(root);
-  const session={host:"original-host",guild:"guild",channel:"voice",ready:true,generation:1,hostGuard:Symbol(),trackGuard:Symbol(),
-    track:{id:"track"},
-    connection:{joinConfig:{selfDeaf:false,channelId:"voice"},state:{status:VoiceConnectionStatus.Ready}},
-    player:{state:{status:AudioPlayerStatus.Playing}}};
-  (voice as unknown as {session:typeof session}).session=session;
-  expect(voice.prepareVoiceCommand("another-speaker",()=>true)).toBeUndefined();
-  expect(voice.prepareVoiceCommand("original-host",()=>false)).toBeUndefined();
-  const attempt=voice.prepareVoiceCommand("original-host",()=>true)!;
-  expect(attempt.host).toBe("original-host");
-  expect(attempt.chat.channel).toBe("voice");
-  expect(attempt.chat.valid()).toBe(true);
-  expect(attempt.valid()).toBe(true);
-  session.generation++;
-  expect(attempt.valid()).toBe(false);
-  expect(attempt.chat.valid()).toBe(true);
-  session.connection.joinConfig.channelId="elsewhere";
-  expect(attempt.chat.valid()).toBe(false);
-  attempt.close();
+  expect((await music.run(command("search"),{owner:"owner",guild:"guild"})).visible).toBe(false);
+  expect((await music.run(command("queue"),{owner:"owner",guild:"guild"})).visible).toBe(true);
+  expect((await music.run(command("play"),{owner:"owner",guild:"other-guild"})).visible).toBe(false);
 });
 
 
@@ -153,20 +126,14 @@ test("transfer validity is session-scoped; old host leaving cannot end playback 
     player:{state:{status:AudioPlayerStatus.Playing}}};
   (voice as unknown as {session:typeof session}).session=session;
   const oldTrack=voice.guard("skip"),oldHost=voice.guard("transfer-host");
-  let changes=0,stops=0;
-  voice.onHostChanged=()=>{changes++;};
+  let stops=0;
   voice.stop=()=>{stops++;return true;};
-  const attempt=voice.prepareVoiceCommand("initial-owner",()=>true)!;
   expect(voice.transferHost("stranger","new-host")).toBe(false);
   expect(voice.transferHost("initial-owner","initial-owner")).toBe(false);
   expect(voice.transferHost("initial-owner","new-host")).toBe(true);
   expect(voice.hostId).toBe("new-host");
   expect(voice.guard("skip")).not.toBe(oldTrack);
   expect(voice.guard("stop")).not.toBe(oldHost);
-  expect(attempt.signal.aborted).toBe(true);
-  expect(attempt.chat.valid()).toBe(false);
-  expect(attempt.skip()).toBe(false);
-  expect(changes).toBe(1);
   voice.voiceStateChanged("guild","initial-owner",null,"bot");
   expect(stops).toBe(0);
   voice.voiceStateChanged("guild","new-host",null,"bot");
@@ -189,28 +156,23 @@ test("the exact current host can transfer only to a human in the same room, with
   const scope={owner,guild:"guild"};
   const rooms=new Map([[owner,{channelId:"voice"}],[guest,{channelId:"voice"}],[bot,{channelId:"voice"}],[outsider,{channelId:"other"}]]);
   const people=new Map([owner,guest,bot,outsider].map(id=>[id,{id,user:{id,bot:id===bot}}]));
-  const control={
-    available:true,enabled:true,
-    configure:(_mode:unknown,actor:string)=>({content:actor,visible:true}),
-  };
   const i=(id:string,install="guild")=>({
     inCachedGuild:()=>true,isChatInputCommand:()=>false,context:InteractionContextType.Guild,
     guildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id},
     authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:install},
     guild:{voiceStates:{cache:rooms},members:{cache:people}},
   }) as unknown as ChatInputCommandInteraction;
-  expect((await music.execute(i(guest),scope,control,{action:"transfer-host",target:owner})).visible).toBe(false);
-  expect((await music.execute(i(owner),scope,control,{action:"transfer-host",target:bot})).visible).toBe(false);
-  expect((await music.execute(i(owner),scope,control,{action:"transfer-host",target:outsider})).visible).toBe(false);
-  expect((await music.execute(i(owner),scope,control,{action:"transfer-host",target:guest},{expected:Symbol()})).visible).toBe(false);
-  expect((await music.execute(i(owner),scope,control,{action:"transfer-host",target:guest},{expected:guard})).visible).toBe(true);
+  expect((await music.execute(i(guest),scope,{action:"transfer-host",target:owner})).visible).toBe(false);
+  expect((await music.execute(i(owner),scope,{action:"transfer-host",target:bot})).visible).toBe(false);
+  expect((await music.execute(i(owner),scope,{action:"transfer-host",target:outsider})).visible).toBe(false);
+  expect((await music.execute(i(owner),scope,{action:"transfer-host",target:guest},{expected:Symbol()})).visible).toBe(false);
+  expect((await music.execute(i(owner),scope,{action:"transfer-host",target:guest},{expected:guard})).visible).toBe(true);
   expect(host).toBe(guest);
   expect(music.may(i(guest),scope,"dashboard")).toBe(true);
   expect(music.may(i(guest,"other"),scope,"dashboard")).toBe(false);
   for(const action of ["play","search","skip","stop","queue"] as const)expect(music.may(i(guest),scope,action)).toBe(false);
-  expect((await music.execute(i(guest),scope,control,{action:"voice-control",mode:"opt-in"})).content).toBe(guest);
   expect(music.may(i(owner),scope,"transfer-host")).toBe(false);
-  expect((await music.execute(i(guest),scope,control,{action:"transfer-host",target:owner})).visible).toBe(true);
+  expect((await music.execute(i(guest),scope,{action:"transfer-host",target:owner})).visible).toBe(true);
   expect(host).toBe(owner);
 });
 
@@ -220,7 +182,6 @@ test("slash actions retain pre-defer track and session guards, even when playbac
   const scope={owner,guild:"guild"};
   let token:symbol|undefined;
   const actions:string[]=[];
-  const control={available:true,enabled:true,configure:()=>({content:"Ready",visible:true})};
   Object.defineProperties(music.voice,{channelId:{get:()=>"voice"},hostId:{get:()=>owner}});
   music.voice.guard=()=>token;
   music.voice.skip=()=>{actions.push("skip");return true;};
@@ -240,13 +201,13 @@ test("slash actions retain pre-defer track and session guards, even when playbac
     expect(before).toEqual({expected:token});
     await Promise.resolve(); // Discord defer yields while playback advances or is replaced.
     token=Symbol();
-    const stale=await music.run(interaction(action),scope,control,before);
+    const stale=await music.run(interaction(action),scope,before);
     expect(stale.visible).toBe(false);
     expect(stale.content).toContain("Playback changed");
   }
   expect(actions).toEqual([]);
   const current=music.captureGuard("skip");
-  expect((await music.run(interaction("skip"),scope,control,current)).visible).toBe(true);
+  expect((await music.run(interaction("skip"),scope,current)).visible).toBe(true);
   expect(actions).toEqual(["skip"]);
 });
 
@@ -255,7 +216,6 @@ test("slash and dashboard Play do not join a voice channel abandoned while check
   await track("Artist/Album/00 - My Song.m4a");
   const music=new MusicCommands(root);
   const owner="111111111111111111", scope={owner,guild:"guild"};
-  const control={available:true,enabled:true,configure:()=>({content:"Ready",visible:true})};
   const channel=(id:string)=>({id,type:ChannelType.GuildVoice,permissionsFor:()=>({has:()=>true})});
   let requesterRoom:string|undefined;
   let nextRoom:string|undefined;
@@ -273,60 +233,35 @@ test("slash and dashboard Play do not join a voice channel abandoned while check
   }) as unknown as ChatInputCommandInteraction;
   requesterRoom="initial";
   nextRoom="moved";
-  expect(await music.run(interaction(true),scope,control)).toEqual({
+  expect(await music.run(interaction(true),scope)).toEqual({
     content:"Your voice channel changed. Run Play again.",visible:false,
   });
   requesterRoom="initial";
   nextRoom=undefined;
-  expect(await music.execute(interaction(false),scope,control,{action:"play",query:"my song"})).toEqual({
+  expect(await music.execute(interaction(false),scope,{action:"play",query:"my song"})).toEqual({
     content:"Your voice channel changed. Run Play again.",visible:false,
   });
   expect(joined).toEqual([]);
   requesterRoom=nextRoom="stayed";
-  expect((await music.run(interaction(true),scope,control)).visible).toBe(true);
+  expect((await music.run(interaction(true),scope)).visible).toBe(true);
   expect(joined).toEqual(["stayed"]);
 });
 
-test("voice control uses true subcommands and routes only supported group actions",()=>{
-  const group=musicCommand.toJSON().options?.find(option=>option.name==="voice-control");
-  expect(group?.type).toBe(ApplicationCommandOptionType.SubcommandGroup);
-  if(group?.type!==ApplicationCommandOptionType.SubcommandGroup)throw new Error("Missing voice control group");
-  expect(group.options?.map(option=>[option.name,option.type])).toEqual(
-    ["opt-in","opt-out","status","usage"].map(mode=>[mode,ApplicationCommandOptionType.Subcommand]),
-  );
+test("playback can speak without listening, and retired speech subcommands fail closed",()=>{
+  const adapter=()=>({destroy:()=>{},sendPayload:()=>true});
+  const channel={id:"voice",guild:{id:"guild",voiceAdapterCreator:adapter}} as unknown as VoiceChannel;
+  expect(playbackJoinOptions(channel)).toEqual({
+    channelId:"voice",guildId:"guild",adapterCreator:adapter,selfDeaf:true,selfMute:false,daveEncryption:true,
+  });
   const interaction=(group:string|null,sub:string|null)=>({
     options:{getSubcommandGroup:()=>group,getSubcommand:()=>sub},
   }) as unknown as ChatInputCommandInteraction;
-  for(const sub of ["opt-in","opt-out","status","usage"]){
-    expect(musicAction(interaction("voice-control",sub))).toBe("voice-control");
-  }
   expect(musicAction(interaction(null,"skip"))).toBe("skip");
   expect(musicAction(interaction(null,"dashboard"))).toBe("dashboard");
   expect(musicAction(interaction(null,"voice-control"))).toBeNull();
-  expect(musicAction(interaction(null,"usage"))).toBeNull();
-  expect(musicAction(interaction("other","opt-in"))).toBeNull();
-  expect(musicAction(interaction("voice-control","play"))).toBeNull();
-});
-
-test("grouped slash actions pass the exact selected voice mode to shared controls",async()=>{
-  const owner="111111111111111111", scope={owner,guild:"guild"};
-  const music=new MusicCommands(root);
-  const seen:unknown[]=[];
-  const control={available:true,enabled:false,configure:(mode:string,actor:string)=>{
-    seen.push({mode,actor});
-    return {content:"Private",visible:true};
-  }};
-  for(const sub of ["opt-in","opt-out","status","usage"]){
-    const interaction={
-      inCachedGuild:()=>true,isChatInputCommand:()=>true,context:InteractionContextType.Guild,
-      guildId:"guild",commandGuildId:"guild",channelId:"text",channel:{guildId:"guild",id:"text"},user:{id:owner},
-      authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:"guild"},
-      options:{getSubcommandGroup:()=>"voice-control",getSubcommand:()=>sub},
-      guild:{voiceStates:{cache:new Map()}},
-    } as unknown as ChatInputCommandInteraction;
-    expect(await music.run(interaction,scope,control)).toEqual({content:"Private",visible:false});
+  for(const sub of ["opt-in","opt-out","status","usage","play"]){
+    expect(musicAction(interaction("voice-control",sub))).toBeNull();
   }
-  expect(seen).toEqual(["opt-in","opt-out","status","usage"].map(mode=>({mode,actor:owner})));
 });
 
 test("slash search has no query option, while slash play keeps autocomplete",()=>{
@@ -358,7 +293,7 @@ test("Add to queue starts idle playback only in permitted voice and never moves 
     if(music.voice.channelId)return enqueue(channel,song,request);
     start.push([channel.id,song.id,request]);return "started";
   };
-  const add=(expected?:symbol,id=chosen!.id)=>music.addAlbumTrack(i,scope,id,expected,true,()=>live);
+  const add=(expected?:symbol,id=chosen!.id)=>music.addAlbumTrack(i,scope,id,expected,()=>live);
   expect((await add()).reply.content).toContain("Join a regular voice channel");
   voiceId="active";
   allowed=false;
@@ -373,7 +308,7 @@ test("Add to queue starts idle playback only in permitted voice and never moves 
   expect(started.added).toBe(true);
   expect(started.reply.visible).toBe(false);
   expect(started.reply.embeds?.[0]?.author?.name).toBe("Now playing");
-  expect(start).toEqual([["active",chosen!.id,{host:owner,receive:true}]]);
+  expect(start).toEqual([["active",chosen!.id,{host:owner}]]);
   const session={channel:"active",track:{...chosen!,id:"000000000000"},ready:true,hostGuard:Symbol(),
     connection:{state:{status:VoiceConnectionStatus.Ready},joinConfig:{channelId:"active"}},queue:[] as typeof chosen[]};
   (music.voice as unknown as {session:typeof session}).session=session;
