@@ -1,4 +1,4 @@
-import { Policy } from "./policy/decisions";
+import { MinecraftPolicy } from "./policy/decisions";
 import { run } from "./system";
 type Container = { Names: string; Status: string };
 type Stats = { Name: string; CPUPerc: string; MemUsage: string };
@@ -15,7 +15,7 @@ return async function toggleMinecraft() {
   busy = true;
   try {
     const state = await exec("docker","inspect","--format","{{.State.Status}}","minecraft-server");
-    const decision=Policy.minecraft({$:state==="running"?"Running":
+    const decision=MinecraftPolicy.minecraft({$:state==="running"?"Running":
       state==="exited"||state==="created"?"Stopped":"OtherContainerState"}).$;
     if(decision!=="StartContainer"&&decision!=="StopContainer") return "Minecraft is in state "+state+"; no action taken.";
     const stop=decision==="StopContainer";

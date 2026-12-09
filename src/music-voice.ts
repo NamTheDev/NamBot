@@ -1,4 +1,4 @@
-import { Policy, bit } from "./policy/decisions";
+import { MusicPolicy, bit } from "./policy/decisions";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -88,7 +88,7 @@ export class MusicVoice {
     if(!this.root||!request.host)return "unavailable";
     const {host,receive}=request;
     let s = this.session;
-    const action=Policy.voice_enqueue(bit(!!s && s.channel!==channel.id),
+    const action=MusicPolicy.voice_enqueue(bit(!!s && s.channel!==channel.id),
       bit(!!s && s.queue.length>=MAX_QUEUE),bit(!!s && (!s.ready || !!s.track))).$;
     if (action==="OtherChannel") return "other-channel";
     if (action==="VoiceFull") return "full";

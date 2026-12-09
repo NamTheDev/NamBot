@@ -1,4 +1,4 @@
-import { Policy, bit } from "./policy/decisions";
+import { MusicPolicy, bit } from "./policy/decisions";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -87,7 +87,7 @@ export function findTracks(tracks: readonly Track[], query: string, limit = Infi
   for (const track of tracks) {
     const { searchable, title } = searchText(track);
     if (!words.every(word => searchable.includes(word))) continue;
-    const score = Policy.music_score(bit(title === term), bit(title.includes(term)), bit(searchable.includes(term)));
+    const score = MusicPolicy.music_score(bit(title === term), bit(title.includes(term)), bit(searchable.includes(term)));
     const candidates = buckets.get(score) ?? [];
     if (candidates.length < limit) {
       candidates.push(track);

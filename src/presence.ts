@@ -1,4 +1,4 @@
-import { Policy, bit } from "./policy/decisions";
+import { PresencePolicy, bit } from "./policy/decisions";
 import { ActivityType, type PresenceData } from "discord.js";
 
 // Display-only ways to say “Life is good”. The bot never executes them.
@@ -31,7 +31,7 @@ export function nextActivity(previous?: string) {
   const eligibleCount = codeSnippets.length - (previousIndex === undefined ? 0 : 1);
   const rank = Math.floor(Math.random() * eligibleCount);
   // Skip the previous slot without copying the roster or rerolling.
-  return codeSnippets[Policy.presence_slot(bit(previousIndex!==undefined && rank>=previousIndex),rank)]!;
+  return codeSnippets[PresencePolicy.presence_slot(bit(previousIndex!==undefined && rank>=previousIndex),rank)]!;
 }
 
 export function codePresence(snippet: string): PresenceData {

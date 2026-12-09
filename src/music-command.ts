@@ -1,4 +1,4 @@
-import { Policy, bit } from "./policy/decisions";
+import { MusicPolicy, bit } from "./policy/decisions";
 import { ApplicationIntegrationType, ChannelType, escapeMarkdown, InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction } from "discord.js";
 import { MusicLibrary } from "./music-library";
@@ -207,7 +207,7 @@ export class MusicCommands {
       }
       return reply("Playback host transferred to <@"+id+">. The new host can use /music voice-control opt-in.",true);
     }
-    const access=Policy.music_access(bit(true),bit(!!this.library.root)).$;
+    const access=MusicPolicy.music_access(bit(true),bit(!!this.library.root)).$;
     if(access==="NoLibrary")return reply("The local music library isn’t configured.");
     if(access!=="MusicReady")return reply("Music is only available in the configured server.");
     if(kind==="queue"){

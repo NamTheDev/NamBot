@@ -1,4 +1,4 @@
-import { Policy, bit, permits } from "./policy/decisions";
+import { MaintenancePolicy, bit, permits } from "./policy/decisions";
 import { createHash } from "node:crypto";
 
 const names = {
@@ -38,7 +38,7 @@ function formatUptime(seconds: number): string {
 
 export function makeMaintenanceNotice(args: string[], uptimeSeconds: number): Notice {
   const [service, outcome, operation, reason] = args;
-  const allowed=permits(Policy.report_input(
+  const allowed=permits(MaintenancePolicy.report_input(
     bit(!!service && Object.hasOwn(names,service)),
     bit(!!outcome && Object.hasOwn(outcomes,outcome)),
     bit(!!operation && /^[a-z0-9][a-z0-9-]{0,79}$/.test(operation)),
@@ -70,7 +70,7 @@ export async function deliverMaintenanceNotice(
 ): Promise<string> {
   if (!snowflake.test(guildId) || !snowflake.test(channelId)) throw Error("Invalid maintenance destination.");
   const channel = await fetchChannel(channelId);
-  if (!permits(Policy.destination(bit(channel?.id===channelId),bit(channel?.guild_id===guildId),bit(channel?.type===0)))) {
+  if (!permits(MaintenancePolicy.destination(bit(channel?.id===channelId),bit(channel?.guild_id===guildId),bit(channel?.type===0)))) {
     throw Error("Maintenance destination is not the configured guild text channel.");
   }
   const sent = await post(channelId, notice);

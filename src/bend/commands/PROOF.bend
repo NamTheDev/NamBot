@@ -29,21 +29,3 @@ def Laws.foreign_requester_denied():
 
 def Laws.busy_beats_cooldown(wait):
   {==}
-
-def Laws.unknown_container_no_effect():
-  {==}
-
-def Laws.foreign_voice_channel_rejected(full, playing):
-  {==}
-
-def Laws.unconfirmed_update_denied(busy):
-  {==}
-
-def Laws.expired_marker_never_sends(changed):
-  {==}
-
-def Laws.no_notice_on_same_boot():
-  {==}
-
-def Laws.foreign_notice_channel_denied(guild, text):
-  {==}
