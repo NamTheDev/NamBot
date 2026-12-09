@@ -1,4 +1,4 @@
-import { Policy, actor, bit, permits, type Scope } from "./policy/decisions";
+import { CommandPolicy, actor, bit, permits, type Scope } from "./policy/decisions";
 import {ActionRowBuilder,ApplicationIntegrationType,ButtonBuilder,ButtonStyle,InteractionContextType,MessageFlags,SlashCommandBuilder,type InteractionReplyOptions} from "discord.js";
 
 const formerControls = new Set(["host-status","mc","firefox","funnel","update-system","update-server"]);
@@ -30,13 +30,13 @@ export function ownerAccess(i:AccessContext,owner:string,guild:string) {
   const scope: Scope = {$:i.context===InteractionContextType.Guild && i.guildId===guild ? "HomeGuild" :
     i.guildId===null && (i.context===InteractionContextType.BotDM || i.context===InteractionContextType.PrivateChannel)
       ? "Private" : "Elsewhere"};
-  return permits(Policy.owner_control(actor(i.user.id===owner),scope,
+  return permits(CommandPolicy.owner_control(actor(i.user.id===owner),scope,
     bit(i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===guild),
     bit(i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall]===owner)));
 }
 
 export function guildCommandAccess(i:MenuContext,owner:string,guild:string) {
-  return permits(Policy.guild_command(bit(i.guildId===guild), bit(i.commandGuildId===guild),
+  return permits(CommandPolicy.guild_command(bit(i.guildId===guild), bit(i.commandGuildId===guild),
     bit(ownerAccess(i,owner,guild))));
 }
 
@@ -68,7 +68,7 @@ export function privateOperation(run:()=>Promise<string>,wait:()=>number=()=>0) 
   return async (i:OperationInteraction)=>{
     // Do not consume a cooldown while an operation is already in flight.
     const retry=busy?0:wait();
-    const decision=Policy.owner_operation(bit(busy),bit(retry>0)).$;
+    const decision=CommandPolicy.owner_operation(bit(busy),bit(retry>0)).$;
     if(decision==="Busy"){await i.reply(privateReply("This operation is already in progress."));return;}
     if(decision==="Throttle"){await i.reply(privateReply("Please wait "+Math.ceil(retry/1000)+" seconds before trying again."));return;}
     if(decision!=="Proceed"){await i.reply(privateReply("Control unavailable."));return;}

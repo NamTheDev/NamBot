@@ -1,5 +1,10 @@
-import Policy, {type Actor,type Bit,type Scope,type Access} from "../bend/nambot/Policy.mjs";
-export {Policy};
+import type {Actor, Scope} from "../bend/commands/Policy.mjs";
+import type {Access, Bit} from "../bend/shared/types";
+export {default as CommandPolicy} from "../bend/commands/Policy.mjs";
+export {default as MaintenancePolicy} from "../bend/maintenance/Policy.mjs";
+export {default as MinecraftPolicy} from "../bend/minecraft/Policy.mjs";
+export {default as MusicPolicy} from "../bend/music/Policy.mjs";
+export {default as PresencePolicy} from "../bend/presence/Policy.mjs";
 export type {Scope};
 export const bit = (flag:boolean):Bit => ({$:flag ? "Yes" : "No"});
 export const actor = (isOwner:boolean):Actor => ({$:isOwner ? "Owner" : "OtherUser"});

@@ -51,15 +51,21 @@ TypeScript handles Discord, normalized rule lookup, cooldown clocks and atomic s
 bun run check:bend
 ```
 
-The check validates both Bend policy suites, reproduces their compiled modules, and rejects deliberately broken bot-message and owner-access guards.
+The check verifies the proofs and compiled modules for each Bend feature, and rejects deliberately broken bot-message and owner-access guards.
 
 ## Bend policies
 
 - `src/bend/autoresponse/`: eligibility to reply to a message.
-- `src/bend/nambot/`: ordinary and owner authorization, guild-only commands, Reveal, operation gating, cooldown lengths, presence index selection, Minecraft transitions, music selection, and startup and maintenance notice rules.
-- `src/policy/decisions.ts`: typed boundary between TypeScript and generated JavaScript. Discord IDs stay strings. TypeScript extracts and validates facts, owns state and clocks, and executes only its fixed, validated host commands. No Bend or Lean executable is required on a running bot.
+- `src/bend/commands/`: Discord command permissions, Reveal access, owner operation gating, and command cooldowns.
+- `src/bend/maintenance/`: server update confirmation, startup notices, and maintenance report validation and routing.
+- `src/bend/minecraft/`: container actions for the Minecraft toggle.
+- `src/bend/music/`: music library access, search ranking, and queue admission.
+- `src/bend/presence/`: rotating status selection without repeating the previous slot.
+- `src/bend/shared/`: common Bend data types and corresponding TypeScript declarations.
 
-Each suite has `Policy.bend`, `LAWS.bend`, `PROOF.bend`, the generated `Policy.mjs`, and its TypeScript declaration. Use Bend 2.0.39 to regenerate the artifact. The automatic CI checks both bundles and their negative mutations. For a second verification pass with the independent BendTT kernel, install exact Lean 4.34.0 and run `bash scripts/check-bend.sh --verdict`, or manually run the **Tests** GitHub workflow. The laws cover the facts passed to the policy, not Discord, JavaScript, or host operations.
+`src/policy/decisions.ts` exposes the policy modules by feature. Discord IDs stay strings; TypeScript gathers inputs and owns state, clocks, and side effects. The bot loads generated JavaScript, so it does not need Bend or Lean at runtime.
+
+Each feature has `Policy.bend`, `LAWS.bend`, `PROOF.bend`, the generated `Policy.mjs`, and its TypeScript declaration. From a feature folder, use Bend 2.0.39 to regenerate it with `bend Policy.bend -o Policy.mjs`. CI checks all feature proofs and compiled modules. For an independent Lean check, use Lean 4.34.0 and run `bash scripts/check-bend.sh --verdict`, or manually run the **Tests** GitHub workflow. The laws cover the inputs to the policies, not Discord, JavaScript, or host operations.
 
 ## Development conventions
 

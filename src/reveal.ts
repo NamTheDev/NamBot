@@ -1,4 +1,4 @@
-import { Policy, bit, permits } from "./policy/decisions";
+import { CommandPolicy, bit, permits } from "./policy/decisions";
 type Entry = {title:string;parts:string[];expires:number;channel:string;user:string};
 export class RevealStore {
   private entries = new Map<string,Entry>();
@@ -11,7 +11,7 @@ export class RevealStore {
   }
   take(key:string, channel:string, user:string) {
     const entry = this.entries.get(key);
-    if(!entry || !permits(Policy.reveal_access(bit(entry.expires<this.now()),bit(entry.channel===channel),bit(entry.user===user)))) return undefined;
+    if(!entry || !permits(CommandPolicy.reveal_access(bit(entry.expires<this.now()),bit(entry.channel===channel),bit(entry.user===user)))) return undefined;
     this.entries.delete(key);
     return entry;
   }
