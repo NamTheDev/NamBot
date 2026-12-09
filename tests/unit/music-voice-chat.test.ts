@@ -6,7 +6,6 @@ import { MusicVoice } from "../../src/music-voice";
 import type { VoiceChatTarget } from "../../src/music-voice";
 import type { Track } from "../../src/music-library";
 import { postNowPlaying, resolveVoiceChat } from "../../src/music-voice-chat";
-import { resolveVoiceAck } from "../../src/voice-control";
 
 const track=(id:string):Track=>({id,path:"music/"+id+".mp3",label:id,format:"mp3"});
 
@@ -97,20 +96,12 @@ test("voice chat is the exact active GuildVoice channel with view/send permissio
   expect(f.sent).toEqual([]);
 });
 
-test("the same voice route serves skip and Now Playing, and rechecks freshness and permissions after awaits",async()=>{
+test("Now Playing rechecks voice routing and permissions after awaits",async()=>{
   const f=fixture();
-  const ack=await resolveVoiceAck(f.resolve)(f.target);
-  expect(await ack!()).toBe(true);
-  expect(f.sent[0]?.content).toBe("Skipped the current track.");
   f.permissions.add(PermissionFlagsBits.EmbedLinks);
   expect(await postNowPlaying(f.target,f.resolve,async()=>({content:"Now playing: Song",visible:true}))).toBe(true);
-  expect(f.sent[1]?.content).toBe("Now playing: Song");
-  expect(f.flags).toEqual([{embed:false,attach:false},{embed:true,attach:false}]);
-
-  const delayed=await resolveVoiceAck(f.resolve)(f.target);
-  f.move("different");
-  expect(await delayed!()).toBe(false);
-  expect(f.sent).toHaveLength(2);
+  expect(f.sent[0]?.content).toBe("Now playing: Song");
+  expect(f.flags).toEqual([{embed:true,attach:false}]);
 
   const moveDuringFetch=fixture();
   moveDuringFetch.duringFetch(moveDuringFetch.stale);

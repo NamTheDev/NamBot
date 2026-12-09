@@ -1,16 +1,12 @@
 import { CommandPolicy, actor, bit, permits } from "./policy/decisions";
 import { createHmac, randomBytes } from "node:crypto";
-import { MessageFlags, SlashCommandBuilder, type InteractionReplyOptions } from "discord.js";
+import { MessageFlags, type InteractionReplyOptions } from "discord.js";
 
 export interface KeepCodeAccess {
   guildId: string;
   ownerId: string;
   file: string;
 }
-
-export const keepCodeCommand = new SlashCommandBuilder()
-  .setName("keep-code")
-  .setDescription("Privately generate a one-time Keep workspace creation code");
 
 const domain = "keep.workspace-creation.v1\0";
 

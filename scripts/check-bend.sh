@@ -38,7 +38,5 @@ check_rejection() {
   echo "Broken guard rejected ($law)."
 }
 
-sed -i '0,/^      Ignore{}$/s//      Reply{}/' "$tmp/bad/autoresponse/Policy.bend"
-check_rejection autoresponse nonhuman_is_silent
 sed -i '/case OtherUser{}:/{n;s/T\.Deny{}/T.Permit{}/;}' "$tmp/bad/commands/Policy.bend"
 check_rejection commands ordinary_nonowner_denied

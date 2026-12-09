@@ -7,14 +7,12 @@ import type {
   ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction,
 } from "discord.js";
 import { deliverMusicReply, type MusicReply } from "./music-reply";
-import { isVoiceControlMode, type VoiceControlMode } from "./voice-control";
 
 type Component = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction | UserSelectMenuInteraction;
 export type MusicDashboardInteraction = ChatInputCommandInteraction | Component;
 export type MusicDashboardRequest =
   | { action: "play" | "search"; query: string }
   | { action: "queue" | "skip" | "stop" }
-  | { action: "voice-control"; mode: VoiceControlMode }
   | { action: "transfer-host"; target: string };
 type Action = MusicDashboardRequest["action"];
 type Guarded = "skip" | "stop" | "transfer-host";
@@ -47,12 +45,6 @@ const buttons = [
   ["queue", "Queue", ButtonStyle.Secondary],
   ["skip", "Skip", ButtonStyle.Secondary],
   ["stop", "Stop", ButtonStyle.Danger],
-] as const;
-const modes = [
-  { label: "Opt in", value: "opt-in" },
-  { label: "Opt out", value: "opt-out" },
-  { label: "Status", value: "status" },
-  { label: "Usage", value: "usage" },
 ] as const;
 const guarded = (action: Action): action is Guarded => action === "skip" || action === "stop" || action === "transfer-host";
 const readId = (customId: string) => /^music-dashboard:(panel|query|result):([a-f0-9]{24})(?::([a-z-]+))?$/.exec(customId);
@@ -99,19 +91,16 @@ export class MusicDashboard {
       "transfer-host": this.actions.guard(i, "transfer-host"),
     };
     const id = (name: string) => PREFIX + "panel:" + token + ":" + name;
-    const components: (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder> |
-      ActionRowBuilder<UserSelectMenuBuilder>)[] = [];
+    const components: (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<UserSelectMenuBuilder>)[] = [];
     const available = buttons.filter(([action]) => this.actions.may(i, action));
     if (available.length) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...available.map(([action, label, style]) =>
       new ButtonBuilder().setCustomId(id(action)).setLabel(label).setStyle(style))));
-    if (this.actions.may(i, "voice-control")) components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-      new StringSelectMenuBuilder().setCustomId(id("voice-control")).setPlaceholder("Voice control").addOptions(...modes)));
     if (this.actions.may(i, "transfer-host")) components.push(new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
     if (!components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
     const sent = await i.reply({ embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
-      .setDescription("Only you can use this panel. If Discord dismisses it, open /music dashboard again.\nUse the **Voice control** menu for the **Usage** guide.")],
+      .setDescription("Only you can use this panel. If Discord dismisses it, open /music dashboard again.")],
       components, flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
     const message = sent.resource?.message ?? await i.fetchReply();
     this.panels.delete(i.user.id);
@@ -193,10 +182,7 @@ export class MusicDashboard {
       if (!panel || panel.token !== token || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
       if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
       else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop")) await this.run(i, panel, { action });
-      else if (i.isStringSelectMenu() && action === "voice-control" && i.values.length === 1 &&
-        isVoiceControlMode(i.values[0])) {
-        await this.run(i, panel, { action, mode: i.values[0] });
-      } else if (i.isUserSelectMenu() && action === "transfer-host" && i.values.length === 1 && /^\d{17,20}$/.test(i.values[0]!)) {
+      else if (i.isUserSelectMenu() && action === "transfer-host" && i.values.length === 1 && /^\d{17,20}$/.test(i.values[0]!)) {
         await this.run(i, panel, { action, target: i.values[0]! });
       } else await this.deny(i);
       return true;

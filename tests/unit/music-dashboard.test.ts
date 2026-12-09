@@ -44,14 +44,14 @@ const resultId = (payload: TestReply | undefined) => {
 };
 
 function setup() {
-  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyVoice=false, findCount=0;
+  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0;
   const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
   const reasons: MusicDashboardActions = {
     mayOpen: () => allows,
-    may: (_i, action) => allows && (!onlyVoice || action === "voice-control") && (action !== "play" || canPlay),
+    may: (_i, action) => allows && (!onlyTransfer || action === "transfer-host") && (action !== "play" || canPlay),
     guard: () => stamp,
     find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
-    run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: request.action !== "voice-control" }; },
+    run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: true }; },
   };
   const ui = new MusicDashboard("music-guild", reasons);
   const open = async (options: Parameters<typeof mock>[0] = {}) => {
@@ -64,14 +64,14 @@ function setup() {
     return event.seen;
   };
   return { open, hit, calls, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
-    deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, voiceOnly: () => { onlyVoice = true; } };
+    deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, transferOnly: () => { onlyTransfer = true; } };
 }
 
 test("panel is private, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
   const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
   expect(payload?.flags).toBe(MessageFlags.Ephemeral);
-  expect(payload?.components).toHaveLength(3);
-  for (const name of ["play", "search", "queue", "skip", "stop", "voice-control", "transfer-host"])
+  expect(payload?.components).toHaveLength(2);
+  for (const name of ["play", "search", "queue", "skip", "stop", "transfer-host"])
     expect(panelId(payload,name)).toEndWith(":" + name);
   const customId = panelId(payload, "queue");
   for (const extra of [{actor:TARGET},{guild:"other-guild"},{channel:"other-chat"},{source:"other-message"}]) {
@@ -139,31 +139,25 @@ test("Play/Search offer safe result slots and never accept track IDs that were n
   expect(f.calls.map(call=>call.request)).toEqual([{action:"play",query:TRACK},{action:"play",query:TRACK}]);
 });
 
-test("a search-only actor cannot use its results to play, and voice mode accepts only the offered actions", async () => {
+test("search-only actors cannot use results to play, and retired dashboard controls are denied", async () => {
   const f=setup(), view=await f.open(), payload=view.seen[0]?.payload;
-  const search=panelId(payload,"search"), voice=panelId(payload,"voice-control");
+  const search=panelId(payload,"search");
   const modal=(await f.hit(mock({kind:"button",customId:search})))[0]?.modal?.custom_id;
   f.denyPlay();
   const query=await f.hit(mock({kind:"modal",customId:modal!}));
   expect(query[1]?.payload?.components).toBeUndefined();
   expect(query[1]?.payload?.content).toContain("Example Track");
+  expect(JSON.stringify(payload?.components)).not.toContain("voice-control");
+  const retired=search.replace(/:search$/,":voice-control");
+  expect((await f.hit(mock({kind:"string",customId:retired,values:["opt-in"]})))[0]?.kind).toBe("reply");
   expect(f.calls).toHaveLength(0);
-  expect((await f.hit(mock({kind:"string",customId:voice,values:["self-deafen-all"]})))[0]?.kind).toBe("reply");
-  expect(JSON.stringify(payload?.components)).toContain('"value":"usage"');
-  for (const mode of ["opt-out", "usage"]) {
-    const reply=await f.hit(mock({kind:"string",customId:voice,values:[mode]}));
-    expect(reply.map(x=>x.kind)).toEqual(["defer", "edit"]);
-  }
-  expect(f.calls.map(c=>c.request)).toEqual([
-    {action:"voice-control",mode:"opt-out"},{action:"voice-control",mode:"usage"},
-  ]);
 });
 
-test("a host limited to voice preferences sees no owner control rows", async () => {
+test("a transferred host sees only the handoff control", async () => {
   const f = setup();
-  f.voiceOnly();
+  f.transferOnly();
   const view = await f.open(), payload=view.seen[0]?.payload;
   expect(payload?.components).toHaveLength(1);
-  expect(panelId(payload,"voice-control")).toEndWith(":voice-control");
+  expect(panelId(payload,"transfer-host")).toEndWith(":transfer-host");
   expect(payload?.flags).toBe(MessageFlags.Ephemeral);
 });

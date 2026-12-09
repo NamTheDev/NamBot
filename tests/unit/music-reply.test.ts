@@ -20,8 +20,8 @@ test("a music result edits the original private response once, even when marked 
 test("a private settings result also edits the single original response",async()=>{
   const sent:unknown[]=[];
   const interaction={editReply:async(payload:unknown)=>{sent.push(payload);}} as unknown as Parameters<typeof deliverMusicReply>[0];
-  await deliverMusicReply(interaction,{content:"",visible:false,embeds:[{title:"Voice control usage"}]});
-  expect(sent).toEqual([{embeds:[{title:"Voice control usage"}],allowedMentions:{parse:[]}}]);
+  await deliverMusicReply(interaction,{content:"",visible:false,embeds:[{title:"Album details"}]});
+  expect(sent).toEqual([{embeds:[{title:"Album details"}],allowedMentions:{parse:[]}}]);
 });
 
 test("without upload permission a playback notice retains text details but strips attachment references",()=>{

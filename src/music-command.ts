@@ -5,8 +5,6 @@ import { MusicLibrary } from "./music-library";
 import type { Track } from "./music-library";
 import { MusicVoice } from "./music-voice";
 import { musicChoices } from "./music-autocomplete";
-import { isVoiceControlMode } from "./voice-control";
-import type { VoiceControl, VoiceControlMode } from "./voice-control";
 import { log } from "./logger";
 import { musicPresentation } from "./music-presentation";
 import type { MusicReply } from "./music-reply";
@@ -19,11 +17,6 @@ export const musicCommand = new SlashCommandBuilder()
   .addSubcommand(c => c.setName("queue").setDescription("Show what is playing and what is next"))
   .addSubcommand(c => c.setName("skip").setDescription("Skip the current track"))
   .addSubcommand(c => c.setName("stop").setDescription("Stop playback, clear the queue, and leave voice"))
-  .addSubcommandGroup(g=>g.setName("voice-control").setDescription("Manage local voice controls")
-    .addSubcommand(c=>c.setName("opt-in").setDescription("Let NamBot hear your skip command when you host"))
-    .addSubcommand(c=>c.setName("opt-out").setDescription("Stop processing your voice"))
-    .addSubcommand(c=>c.setName("status").setDescription("Check your voice control setting privately"))
-    .addSubcommand(c=>c.setName("usage").setDescription("Read how voice control works privately")))
   .addSubcommand(c=>c.setName("transfer-host").setDescription("Transfer playback hosting to a person in the current voice channel")
     .addUserOption(o=>o.setName("user").setDescription("New playback host").setRequired(true)))
   .addSubcommand(c=>c.setName("dashboard").setDescription("Open your private music controls"));
@@ -36,12 +29,10 @@ export type { MusicReply } from "./music-reply";
 export type MusicRequest =
   {action:"search"|"play";query:string}|
   {action:"queue"|"skip"|"stop"}|
-  {action:"voice-control";mode:VoiceControlMode}|
   {action:"transfer-host";target:string};
 export type MusicAction=MusicRequest["action"]|"dashboard";
 export type MusicScope=Readonly<{owner:string;guild:string}>;
 export type MusicSurface=ChatInputCommandInteraction|ButtonInteraction|ModalSubmitInteraction|StringSelectMenuInteraction|UserSelectMenuInteraction;
-type MusicControl=Pick<VoiceControl,"available"|"enabled"|"configure">;
 type Guarded=Readonly<{expected:string|number|symbol|undefined}>;
 const reply=(content:string,visible=false):MusicReply=>({content,visible});
 type PlayResult={reply:MusicReply;added:boolean};
@@ -53,7 +44,7 @@ async function present(content:string,visible:boolean,action:Parameters<typeof m
 }
 
 export function isMusicAction(value:string|null):value is MusicAction {
-  return value!==null&&["search","play","queue","skip","stop","voice-control","transfer-host","dashboard"].includes(value);
+  return value!==null&&["search","play","queue","skip","stop","transfer-host","dashboard"].includes(value);
 }
 
 export function isGuardedMusicAction(action:MusicAction):boolean{
@@ -62,8 +53,7 @@ export function isGuardedMusicAction(action:MusicAction):boolean{
 
 export function musicAction(i:ChatInputCommandInteraction):MusicAction|null{
   const group=i.options.getSubcommandGroup(false), sub=i.options.getSubcommand(false);
-  if(group!==null)return group==="voice-control"&&isVoiceControlMode(sub)?"voice-control":null;
-  return sub!=="voice-control"&&isMusicAction(sub)?sub:null;
+  return group===null&&isMusicAction(sub)?sub:null;
 }
 
 function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined{
@@ -71,10 +61,6 @@ function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined
   if(action==="play")return {action,query:i.options.getString("query",true)};
   if(action==="queue"||action==="skip"||action==="stop")return {action};
   if(action==="transfer-host")return {action,target:i.options.getUser("user",true).id};
-  if(action==="voice-control"){
-    const mode=i.options.getSubcommand(false);
-    if(isVoiceControlMode(mode))return {action,mode};
-  }
 }
 
 export class MusicCommands {
@@ -113,16 +99,16 @@ export class MusicCommands {
     return this.may(i,scope,"play")?this.voice.guard("stop"):undefined;
   }
 
-  async addAlbumTrack(i:MusicSurface,scope:MusicScope,id:string,expected:symbol|undefined,receive:boolean,
+  async addAlbumTrack(i:MusicSurface,scope:MusicScope,id:string,expected:symbol|undefined,
     valid:()=>boolean=()=>true):Promise<PlayResult>{
     if(!this.may(i,scope,"play"))return playFailure("Not authorized.");
     const track=/^[a-f0-9]{12}$/.test(id)?this.library.cachedTracks().find(item=>item.id===id):undefined;
     if(!track)return playFailure("That track is no longer in the index.");
-    return this.playTrack(i,scope,track,receive,()=>valid()&&this.voice.guard("stop")===expected&&
+    return this.playTrack(i,scope,track,()=>valid()&&this.voice.guard("stop")===expected&&
       this.library.cachedTracks().some(item=>item.id===id&&item.path===track.path));
   }
 
-  private async playTrack(i:MusicSurface,scope:MusicScope,track:Track,receive:boolean,
+  private async playTrack(i:MusicSurface,scope:MusicScope,track:Track,
     valid?:()=>boolean):Promise<PlayResult>{
     if(!this.may(i,scope,"play")||!i.inCachedGuild())return playFailure("Not authorized.");
     const stale=()=>playFailure("Playback changed. Reopen this track before adding it.");
@@ -139,7 +125,7 @@ export class MusicCommands {
     if(!me||!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return playFailure("I need View Channel, Connect, and Speak in your voice channel.");
     }
-    const status=await this.voice.enqueue(current,track,{host:i.user.id,receive});
+    const status=await this.voice.enqueue(current,track,{host:i.user.id});
     const root=this.library.root;
     if(status==="started")return {reply:await present("Now playing: "+label(track),!valid,"playing",[track],{root}),added:true};
     if(status==="queued"){
@@ -172,7 +158,7 @@ export class MusicCommands {
     const isHost=!!voiceChannel&&this.voice.hostId===i.user.id&&
       i.guild.voiceStates.cache.get(i.user.id)?.channelId===voiceChannel;
     if(action==="transfer-host")return isHost;
-    return i.user.id===scope.owner||(isHost&&(action==="dashboard"||action==="voice-control"));
+    return i.user.id===scope.owner||(isHost&&action==="dashboard");
   }
 
   async find(i:MusicSurface,scope:MusicScope,query:string){
@@ -181,17 +167,16 @@ export class MusicCommands {
     return this.may(i,scope,"search")?musicChoices(tracks,query):[];
   }
 
-  async run(i:ChatInputCommandInteraction,scope:MusicScope,control:MusicControl,guarded?:Guarded):Promise<MusicReply>{
+  async run(i:ChatInputCommandInteraction,scope:MusicScope,guarded?:Guarded):Promise<MusicReply>{
     const request=slashMusicRequest(i);
-    return request?this.execute(i,scope,control,request,guarded):reply("Unknown music command.");
+    return request?this.execute(i,scope,request,guarded):reply("Unknown music command.");
   }
 
-  async execute(i:MusicSurface,scope:MusicScope,control:MusicControl,request:MusicRequest,guarded?:Guarded):Promise<MusicReply>{
+  async execute(i:MusicSurface,scope:MusicScope,request:MusicRequest,guarded?:Guarded):Promise<MusicReply>{
     const kind=request.action;
     if(!this.may(i,scope,kind)||!i.inCachedGuild())return reply("Not authorized.");
     const fresh=()=>!guarded||this.guard(kind)===guarded.expected;
     if(!fresh())return reply("Playback changed before the command ran. Try again.");
-    if(kind==="voice-control")return {...control.configure(request.mode,i.user.id),visible:false};
     if(kind==="transfer-host"){
       const channel=this.voice.channelId, id=request.target;
       if(!channel||!/^\d{17,20}$/.test(id)||id===i.user.id||i.guild.voiceStates.cache.get(id)?.channelId!==channel){
@@ -205,7 +190,7 @@ export class MusicCommands {
         i.guild.voiceStates.cache.get(id)?.channelId!==channel||!this.voice.transferHost(i.user.id,id)){
         return reply("The host, track, or voice channel changed. Try again.");
       }
-      return reply("Playback host transferred to <@"+id+">. The new host can use /music voice-control opt-in.",true);
+      return reply("Playback host transferred to <@"+id+">.",true);
     }
     const access=MusicPolicy.music_access(bit(true),bit(!!this.library.root)).$;
     if(access==="NoLibrary")return reply("The local music library isn’t configured.");
@@ -232,6 +217,6 @@ export class MusicCommands {
     const listing=choices(tracks)+(tracks.length>8?"\n+"+(tracks.length-8)+" more. Try a narrower search.":"");
     if(kind==="search")return present(listing,true,"search",tracks,{root:this.library.root});
     if(tracks.length>1)return reply("More than one match. Use a track ID with /music play:\n"+listing);
-    return (await this.playTrack(i,scope,first,control.available)).reply;
+    return (await this.playTrack(i,scope,first)).reply;
   }
 }

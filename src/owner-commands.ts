@@ -1,9 +1,9 @@
 import { CommandPolicy, actor, bit, permits, type Scope } from "./policy/decisions";
 import {ActionRowBuilder,ApplicationIntegrationType,ButtonBuilder,ButtonStyle,InteractionContextType,MessageFlags,SlashCommandBuilder,type InteractionReplyOptions} from "discord.js";
 
-const formerControls = new Set(["host-status","mc","firefox","funnel","update-system","update-server"]);
+const formerControls = new Set(["host-status","mc","firefox","funnel","update-system","update-server","keep-code"]);
 export const isFormerOwnerCommand=(name:string)=>formerControls.has(name);
-export const staleGlobalCommands = new Set([...formerControls,"keep-code","ephemeral","music"]);
+export const staleGlobalCommands = new Set([...formerControls,"ephemeral","music"]);
 const ownerCommand = () => new SlashCommandBuilder().setName("owner").setDescription("Open a private menu");
 export const guildOwnerCommand = ownerCommand().setDefaultMemberPermissions(0n);
 export const privateOwnerCommand = ownerCommand()
@@ -12,7 +12,7 @@ export const privateOwnerCommand = ownerCommand()
 
 const buttons = [
   [["host","Host status"],["mc","Toggle Minecraft"],["firefox","Toggle Firefox"]],
-  [["funnel-list","List public links"]],
+  [["funnel-list","List public links"],["keep-code","Create Keep code"]],
   [["update","Update & reboot"]],
 ] as const;
 type Operation = typeof buttons[number][number][0];
@@ -48,14 +48,21 @@ export interface OperationInteraction {
   editReply:(options:{content:string;allowedMentions:{parse:[]}})=>Promise<unknown>;
   followUp:(options:InteractionReplyOptions)=>Promise<unknown>;
 }
-export type Operations = Partial<Record<Operation,(i:OperationInteraction)=>Promise<void>>>;
+type OwnerOperationInteraction = OperationInteraction & Pick<AccessContext,"guildId"|"user">;
+export type Operations = Partial<Record<Operation,(i:OwnerOperationInteraction)=>Promise<void>>>;
+
+// Keep credentials remain scoped to the configured guild, even though other
+// owner operations may use the owner's personal installation.
+function operationAvailable(action:Operation,i:AccessContext,guild:string,ops:Operations){
+  return action==="keep-code" && i.guildId!==guild ? undefined : ops[action];
+}
 
 export async function replyOwnerMenu(i:MenuContext&Pick<OperationInteraction,"reply">,owner:string,guild:string,ops:Operations){
   if(!ownerAccess(i,owner,guild)||i.commandGuildId!==i.guildId){
     await i.reply(privateReply("Not authorized."));return;
   }
   const components=buttons.flatMap(group=>{
-    const available=group.filter(([action])=>ops[action]);
+    const available=group.filter(([action])=>operationAvailable(action,i,guild,ops));
     return available.length?[new ActionRowBuilder<ButtonBuilder>().addComponents(available.map(([action,label])=>
       new ButtonBuilder().setCustomId("owner:"+action).setLabel(label)
         .setStyle(action==="update"?ButtonStyle.Danger:ButtonStyle.Secondary)))]:[];
@@ -87,7 +94,7 @@ export function privateOperation(run:()=>Promise<string>,wait:()=>number=()=>0) 
 export async function replyOwnerControl(i:OperationInteraction&AccessContext&{customId:string},owner:string,guild:string,ops:Operations){
   if(!ownerAccess(i,owner,guild)){await i.reply(privateReply("Not authorized."));return;}
   const action=buttons.flat().find(([id])=>i.customId==="owner:"+id)?.[0];
-  const run=action?ops[action]:undefined;
+  const run=action?operationAvailable(action,i,guild,ops):undefined;
   if(!run){await i.reply(privateReply("Control unavailable. Reopen the private menu."));return;}
   await run(i);
 }
