@@ -12,7 +12,7 @@ type Component = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuIn
 export type MusicDashboardInteraction = ChatInputCommandInteraction | Component;
 export type MusicDashboardRequest =
   | { action: "play" | "search"; query: string }
-  | { action: "queue" | "skip" | "stop" }
+  | { action: "queue" | "skip" | "stop" | "resume" }
   | { action: "transfer-host"; target: string };
 type Action = MusicDashboardRequest["action"];
 type Guarded = "skip" | "stop" | "transfer-host";
@@ -95,6 +95,8 @@ export class MusicDashboard {
     const available = buttons.filter(([action]) => this.actions.may(i, action));
     if (available.length) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...available.map(([action, label, style]) =>
       new ButtonBuilder().setCustomId(id(action)).setLabel(label).setStyle(style))));
+    if (this.actions.may(i, "resume")) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(id("resume")).setLabel("Resume").setStyle(ButtonStyle.Primary)));
     if (this.actions.may(i, "transfer-host")) components.push(new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
     if (!components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
@@ -181,7 +183,7 @@ export class MusicDashboard {
       const panel = this.panels.get(i.user.id);
       if (!panel || panel.token !== token || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
       if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
-      else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop")) await this.run(i, panel, { action });
+      else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop" || action === "resume")) await this.run(i, panel, { action });
       else if (i.isUserSelectMenu() && action === "transfer-host" && i.values.length === 1 && /^\d{17,20}$/.test(i.values[0]!)) {
         await this.run(i, panel, { action, target: i.values[0]! });
       } else await this.deny(i);

@@ -8,7 +8,7 @@ import { cleanMusicText, INPUT_FORMATS, validateTrack } from "./music-library";
 import type { Track } from "./music-library";
 
 type Action = "playing" | "queued" | "search" | "queue";
-type PresentationOptions = { root?: string; position?: number; current?: Track };
+type PresentationOptions = { root?: string; position?: number; current?: Track; saved?: boolean };
 export type MusicPresentation = { embeds: readonly APIEmbed[]; files?: readonly AttachmentBuilder[] };
 
 const COLORS = { playing: 0x27834d, queued: 0x5268c5, search: 0x5268c5, queue: 0x5268c5 };
@@ -166,7 +166,7 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     if (search) blocks.push("**" + count + "**\nChoose a result in `/music play`, or use its track ID.");
     else {
       if (current) blocks.push(["**Now playing**", title(current), compact(current)].filter(Boolean).join("\n"));
-      if (total) blocks.push("**Up next · " + count + "**");
+      if (total) blocks.push(options.saved ? "**Saved queue · " + count + "**\nUse `/music resume` to continue." : "**Up next · " + count + "**");
       else blocks.push(current ? "Nothing queued." : "Nothing is playing or queued.");
     }
     for (const [index, track] of tracks.slice(0, MAX_RESULTS).entries()) {

@@ -70,8 +70,8 @@ function setup() {
 test("panel is private, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
   const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
   expect(payload?.flags).toBe(MessageFlags.Ephemeral);
-  expect(payload?.components).toHaveLength(2);
-  for (const name of ["play", "search", "queue", "skip", "stop", "transfer-host"])
+  expect(payload?.components).toHaveLength(3);
+  for (const name of ["play", "search", "queue", "skip", "stop", "resume", "transfer-host"])
     expect(panelId(payload,name)).toEndWith(":" + name);
   const customId = panelId(payload, "queue");
   for (const extra of [{actor:TARGET},{guild:"other-guild"},{channel:"other-chat"},{source:"other-message"}]) {
@@ -160,4 +160,12 @@ test("a transferred host sees only the handoff control", async () => {
   expect(payload?.components).toHaveLength(1);
   expect(panelId(payload,"transfer-host")).toEndWith(":transfer-host");
   expect(payload?.flags).toBe(MessageFlags.Ephemeral);
+});
+
+test("Resume is routed through the private authorized dashboard", async () => {
+  const f = setup(), view = await f.open();
+  const customId = panelId(view.seen[0]?.payload, "resume");
+  expect((await f.hit(mock({kind:"button",customId,actor:TARGET})))[0]?.kind).toBe("reply");
+  expect((await f.hit(mock({kind:"button",customId}))).map(x=>x.kind)).toEqual(["defer","edit"]);
+  expect(f.calls).toEqual([{request:{action:"resume"},guard:undefined}]);
 });
