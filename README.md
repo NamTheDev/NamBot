@@ -70,6 +70,7 @@ The configured owner runs normal music commands in the configured Discord server
 
 - `/music search`: Browse a private list of albums and choose one from the dropdown. Pick a numbered track for its full details and local cover when available. **Add to queue** starts that track if playback is idle and you are in voice, or queues it if NamBot is already playing in your voice channel. Looking at a track alone never plays it.
 - `/music play query`: Join the owner’s voice channel and play a unique match, or queue it if already playing. Choose a track from autocomplete or use a track ID returned by search to resolve multiple matches.
+- `/music resume`: Resume saved upcoming tracks in your current permitted voice channel.
 - `/music queue`, `/music skip`, `/music stop`: Inspect the queue, advance, or clear it and disconnect.
 - `/music transfer-host`: The current host can choose another human in the same voice channel. This transfers only session hosting, never owner privileges. No automatic handoff occurs; playback ends when the current host leaves.
 
@@ -77,7 +78,7 @@ The configured owner runs normal music commands in the configured Discord server
 
 Play and queue confirmations put available artist, album, duration and track metadata in a Markdown embed description, with a full-size local cover when available. The album browser and Queue use Markdown descriptions too. A selected Search track has labeled metadata, including available release, recorded and tagged dates, album artist, genre and composer, plus its local cover when available. Dates are preserved only as tagged: the server never treats a file’s creation timestamp as a music date. Track IDs remain available as an optional way to select an exact result. All music slash and dashboard replies are private. Once a track actually starts, including queued tracks, NamBot posts Now Playing only in the active regular voice channel’s text chat if it can view and send messages there. It never posts to a fallback channel.
 
-The queue holds 25 upcoming tracks and is not persisted. NamBot disconnects 30 seconds after the queue drains, or when the current playback host leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
+The queue holds 25 upcoming tracks and is saved to private local SQLite (`state/music-queue.sqlite`, excluded from Git). It survives shutdown, restart and unexpected voice connection loss. The currently dequeued track is not saved or resumed mid-song. No automatic voice join occurs: use `/music resume` or the dashboard Resume button to resume the saved order, or Play to start a selected track before saved entries. Stop clears the saved queue, as does the playback host leaving. Saved entries still undergo local file validation before playback. NamBot disconnects 30 seconds after the queue drains, or when the current playback host leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
 
 
 NamBot joins self-deafened: it plays music but does not listen to voice chat.

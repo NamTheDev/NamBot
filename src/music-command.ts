@@ -4,6 +4,7 @@ import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInterac
 import { MusicLibrary } from "./music-library";
 import type { Track } from "./music-library";
 import { MusicVoice } from "./music-voice";
+import type { MusicQueueStore } from "./music-queue-store";
 import { musicChoices } from "./music-autocomplete";
 import { log } from "./logger";
 import { musicPresentation } from "./music-presentation";
@@ -14,6 +15,7 @@ export const musicCommand = new SlashCommandBuilder()
   .addSubcommand(c => c.setName("search").setDescription("Browse albums and view track details"))
   .addSubcommand(c => c.setName("play").setDescription("Play or queue a local track")
     .addStringOption(o => o.setName("query").setDescription("Track ID from search, or a unique match").setRequired(true).setMinLength(1).setMaxLength(120).setAutocomplete(true)))
+  .addSubcommand(c => c.setName("resume").setDescription("Resume a saved music queue"))
   .addSubcommand(c => c.setName("queue").setDescription("Show what is playing and what is next"))
   .addSubcommand(c => c.setName("skip").setDescription("Skip the current track"))
   .addSubcommand(c => c.setName("stop").setDescription("Stop playback, clear the queue, and leave voice"))
@@ -28,7 +30,7 @@ const choices = (tracks: readonly Track[], count = 8) => tracks.slice(0, count).
 export type { MusicReply } from "./music-reply";
 export type MusicRequest =
   {action:"search"|"play";query:string}|
-  {action:"queue"|"skip"|"stop"}|
+  {action:"queue"|"skip"|"stop"|"resume"}|
   {action:"transfer-host";target:string};
 export type MusicAction=MusicRequest["action"]|"dashboard";
 export type MusicScope=Readonly<{owner:string;guild:string}>;
@@ -44,7 +46,7 @@ async function present(content:string,visible:boolean,action:Parameters<typeof m
 }
 
 export function isMusicAction(value:string|null):value is MusicAction {
-  return value!==null&&["search","play","queue","skip","stop","transfer-host","dashboard"].includes(value);
+  return value!==null&&["search","play","resume","queue","skip","stop","transfer-host","dashboard"].includes(value);
 }
 
 export function isGuardedMusicAction(action:MusicAction):boolean{
@@ -59,16 +61,16 @@ export function musicAction(i:ChatInputCommandInteraction):MusicAction|null{
 function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined{
   const action=musicAction(i);
   if(action==="play")return {action,query:i.options.getString("query",true)};
-  if(action==="queue"||action==="skip"||action==="stop")return {action};
+  if(action==="queue"||action==="skip"||action==="stop"||action==="resume")return {action};
   if(action==="transfer-host")return {action,target:i.options.getUser("user",true).id};
 }
 
 export class MusicCommands {
   private readonly library: MusicLibrary;
   readonly voice: MusicVoice;
-  constructor(root: string | undefined) {
+  constructor(root: string | undefined, store?: MusicQueueStore) {
     this.library = new MusicLibrary(root);
-    this.voice = new MusicVoice(root);
+    this.voice = new MusicVoice(root, store);
     this.library.warm();
   }
 
@@ -109,7 +111,7 @@ export class MusicCommands {
   }
 
   private async playTrack(i:MusicSurface,scope:MusicScope,track:Track,
-    valid?:()=>boolean):Promise<PlayResult>{
+    valid?:()=>boolean,resume=false):Promise<PlayResult>{
     if(!this.may(i,scope,"play")||!i.inCachedGuild())return playFailure("Not authorized.");
     const stale=()=>playFailure("Playback changed. Reopen this track before adding it.");
     if(valid&&!valid())return stale();
@@ -125,14 +127,14 @@ export class MusicCommands {
     if(!me||!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return playFailure("I need View Channel, Connect, and Speak in your voice channel.");
     }
-    const status=await this.voice.enqueue(current,track,{host:i.user.id});
+    const status=await this.voice.enqueue(current,track,resume ? {host:i.user.id,resume:true} : {host:i.user.id});
     const root=this.library.root;
     if(status==="started")return {reply:await present("Now playing: "+label(track),!valid,"playing",[track],{root}),added:true};
     if(status==="queued"){
       const position=this.voice.snapshot().queue.lastIndexOf(track)+1;
       return {reply:await present("Queued: "+label(track),!valid,"queued",[track],{root,position}),added:true};
     }
-    if(status==="full")return playFailure("The queue is full (25 upcoming tracks).");
+    if(status==="full")return playFailure("The queue is full (25 tracks). Resume the saved queue or stop to clear it.");
     if(status==="other-channel")return playFailure(valid?"Join the active playback voice channel first.":
       "I’m already playing in a different voice channel. Stop that session first.");
     return playFailure("Couldn’t start playback. Check that I can speak in the channel and try again.");
@@ -195,16 +197,26 @@ export class MusicCommands {
     const access=MusicPolicy.music_access(bit(true),bit(!!this.library.root)).$;
     if(access==="NoLibrary")return reply("The local music library isn’t configured.");
     if(access!=="MusicReady")return reply("Music is only available in the configured server.");
+    if(kind==="resume"){
+      if(this.voice.channelId)return reply("A playback session is already active.");
+      const track=this.voice.snapshot().queue[0];
+      if(!track)return reply("No saved tracks to resume.");
+      return (await this.playTrack(i,scope,track,()=>!this.voice.channelId&&this.voice.snapshot().queue[0]===track,true)).reply;
+    }
     if(kind==="queue"){
       const cur=this.voice.snapshot();
       if(!cur.current&&!cur.queue.length)return present("Nothing is playing or queued.",true,"queue",[]);
       return present([
-        cur.current?"**Playing:** "+label(cur.current):"Connecting to voice…",
+        cur.current?"**Playing:** "+label(cur.current):this.voice.channelId?"Connecting to voice…":"Saved queue — use /music resume.",
         cur.queue.length?"**Up next:**\n"+choices(cur.queue):"The queue is empty.",
         cur.queue.length>8?"+"+(cur.queue.length-8)+" more in the queue.":"",
-      ].filter(Boolean).join("\n"),true,"queue",cur.queue,cur.current?{current:cur.current}:{});
+      ].filter(Boolean).join("\n"),true,"queue",cur.queue,cur.current?{current:cur.current}:{saved:!this.voice.channelId});
     }
-    if(kind==="stop")return this.voice.stop()?reply("Playback stopped. I left the voice channel.",true):reply("Nothing to stop.");
+    if(kind==="stop"){
+      const hadVoice=!!this.voice.channelId, hadQueue=this.voice.snapshot().queue.length>0;
+      if(this.voice.stop())return reply(hadVoice?"Playback stopped. I left the voice channel.":"Saved queue cleared.",true);
+      return reply(hadVoice||hadQueue?"Playback stopped, but the saved queue could not be cleared. Try Stop again.":"Nothing to stop.");
+    }
     if(kind==="skip")return this.voice.skip()?reply("Skipped the current track.",true):reply("Nothing to skip.");
     if(kind!=="play"&&kind!=="search")return reply("Unknown music command.");
     const query=request.query.trim();

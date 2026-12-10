@@ -80,3 +80,9 @@ test("a single Search match displays available tags as separate labeled lines", 
   expect(missing.embeds[0]!.description).not.toContain("**Disc:**");
   expect(missing.embeds[0]!.description).not.toContain("**Track:**");
 });
+
+test("saved queue clearly offers explicit resume", async () => {
+  const result = await musicPresentation("queue", [base], {saved:true});
+  expect(result.embeds[0]?.description).toContain("/music resume");
+  expect(result.embeds[0]?.description).not.toContain("Now playing");
+});

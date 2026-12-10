@@ -11,7 +11,7 @@ import { validateTrack } from "./music-library";
 import type { Track } from "./music-library";
 import { log } from "./logger";
 
-const MAX_QUEUE = 25;
+import { MAX_QUEUE, type MusicQueueStore } from "./music-queue-store";
 const IDLE_MS = 30_000;
 
 export function ffmpegArgs(path: string, format: string) {
@@ -21,7 +21,7 @@ export function ffmpegArgs(path: string, format: string) {
 }
 
 export type VoiceChatTarget = Readonly<{ guild: string; channel: string; valid():boolean }>;
-export type PlaybackRequest = Readonly<{ host: string }>;
+export type PlaybackRequest = Readonly<{ host: string; resume?: boolean }>;
 
 type Session = {
   channel: string;
@@ -49,14 +49,37 @@ export function playbackJoinOptions(channel:VoiceChannel) {
 export class MusicVoice {
   private session?: Session;
   onTrackPlaying?: (track:Track,chat:VoiceChatTarget)=>Promise<void>;
-  constructor(private readonly root: string | undefined) {}
+  private pending: Track[];
+  private pendingGuard?: symbol;
+  constructor(private readonly root: string | undefined, private readonly store?: MusicQueueStore) {
+    this.pending = store?.load() ?? [];
+    if (this.pending.length) this.pendingGuard = Symbol();
+  }
+
+  private saveQueue(queue: Track[]): boolean {
+    try {
+      this.store?.save(queue);
+      this.pending = queue.slice();
+      this.pendingGuard = queue.length ? Symbol() : undefined;
+      return true;
+    } catch {
+      log("warn", "music_queue_write_failed");
+      return false;
+    }
+  }
+
+  shutdown() {
+    this.stop(false);
+    this.store?.close();
+  }
   get channelId() { return this.session?.channel; }
   get guildId() { return this.session?.guild; }
   get hostId() { return this.session?.host; }
 
   guard(action:string):symbol|undefined {
     if(action==="skip")return this.session?.trackGuard;
-    if(action==="stop"||action==="transfer-host")return this.session?.hostGuard;
+    if(action==="stop")return this.session?.hostGuard ?? this.pendingGuard;
+    if(action==="transfer-host")return this.session?.hostGuard;
     return undefined;
   }
 
@@ -71,27 +94,34 @@ export class MusicVoice {
 
   voiceStateChanged(guild:string,user:string,channel:string|null,bot:string|undefined){
     const s=this.session;
-    if(s?.guild===guild&&(user===s.host||user===bot)&&channel!==s.channel)this.stop();
+    if(s?.guild===guild&&(user===s.host||user===bot)&&channel!==s.channel)this.stop(user===s.host);
   }
 
   async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {
     if(!this.root||!request.host)return "unavailable";
     const {host}=request;
     let s = this.session;
+    if (request.resume && (s || this.pending[0] !== track)) return "unavailable";
     const action=MusicPolicy.voice_enqueue(bit(!!s && s.channel!==channel.id),
       bit(!!s && s.queue.length>=MAX_QUEUE),bit(!!s && (!s.ready || !!s.track))).$;
     if (action==="OtherChannel") return "other-channel";
     if (action==="VoiceFull") return "full";
     if (action!=="StartPlayback" && action!=="Enqueue") return "unavailable";
     if (s) {
+      const next = [...s.queue, track];
+      if (!this.saveQueue(next)) return "unavailable";
       s.queue.push(track);
       if (action==="Enqueue") return "queued";
       return await this.advance(s) ? "started" : "unavailable";
     }
 
+    if (!request.resume && this.pending.length >= MAX_QUEUE) return "full";
+    const initial = request.resume ? this.pending.slice() : [track, ...this.pending];
+    // Preserve the requested track if a restart happens while connecting.
+    if (!request.resume && !this.saveQueue(initial)) return "unavailable";
     const connection = joinVoiceChannel(playbackJoinOptions(channel));
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: [track], ready: false, generation: 0 };
+    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: initial, ready: false, generation: 0 };
     const current = s;
     this.session = current;
     player.on("error", () => log("warn", "music_player_error"));
@@ -105,13 +135,13 @@ export class MusicVoice {
     });
     connection.on("error", () => {
       log("warn", "music_voice_error");
-      if (this.session === current) this.stop();
+      if (this.session === current) this.stop(false);
     });
     connection.on(VoiceConnectionStatus.Destroyed, () => {
-      if (this.session === current) this.stop();
+      if (this.session === current) this.stop(false);
     });
     connection.on(VoiceConnectionStatus.Disconnected, () => {
-      if (this.session === current) this.stop();
+      if (this.session === current) this.stop(false);
     });
     try {
       await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
@@ -121,14 +151,14 @@ export class MusicVoice {
       return await this.advance(current) ? "started" : "unavailable";
     } catch {
       log("warn", "music_voice_unavailable");
-      if (this.session === current) this.stop();
+      if (this.session === current) this.stop(false);
       return "unavailable";
     }
   }
 
   snapshot() {
     const s = this.session;
-    return { current: s?.track, queue: s?.queue.slice() ?? [] };
+    return { current: s?.track, queue: s?.queue.slice() ?? this.pending.slice() };
   }
 
   skip() {
@@ -139,9 +169,15 @@ export class MusicVoice {
     return true;
   }
 
-  stop() {
+  stop(clearQueue = true) {
     const s = this.session;
-    if (!s) return false;
+    if (!s && (!clearQueue || !this.pending.length)) return false;
+    if (clearQueue && !this.saveQueue([])) {
+      // Stop audio even if the disk is unavailable; retain the saved queue.
+      if (s) this.stop(false);
+      return false;
+    }
+    if (!s) return true;
     this.session = undefined;
     if (s.idle) clearTimeout(s.idle);
     this.clearTrack(s);
@@ -178,14 +214,19 @@ export class MusicVoice {
     const root = this.root;
     if (this.session !== s || s.track || !s.ready || !root) return false;
     if (s.idle) clearTimeout(s.idle);
-    const track = s.queue.shift();
+    const track = s.queue[0];
     if (!track) {
       s.idle = setTimeout(() => {
-        if (this.session === s && !s.track && !s.queue.length) this.stop();
+        if (this.session === s && !s.track && !s.queue.length) this.stop(false);
       }, IDLE_MS);
       s.idle.unref();
       return false;
     }
+    if (!this.saveQueue(s.queue.slice(1))) {
+      this.stop(false);
+      return false;
+    }
+    s.queue.shift();
     s.track = track;
     s.trackGuard=Symbol();
     const generation = ++s.generation;

@@ -3,6 +3,8 @@ import { createFunnelList } from "./funnel-command";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
 import { loadConfig } from "./config";
 import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
+import { fileURLToPath } from "node:url";
+import { MusicQueueStore } from "./music-queue-store";
 import { MusicCommands, isGuardedMusicAction, musicAction, musicCommand } from "./music-command";
 import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
 import { commandChoices } from "./command-autocomplete";
@@ -24,7 +26,12 @@ const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSignin
 const keepAccess: KeepCodeAccess | null = keepSigningKeyFile ? {guildId:guild,ownerId:owner,file:keepSigningKeyFile} : null;
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const musicScope={owner,guild};
-const music = new MusicCommands(Bun.env.JELLYFIN_MUSIC_DIR);
+const musicRoot = Bun.env.JELLYFIN_MUSIC_DIR;
+const musicStore = musicRoot ? new MusicQueueStore(
+  fileURLToPath(new URL("../state/music-queue.sqlite", import.meta.url)),
+  JSON.stringify([owner,guild,musicRoot]),
+) : undefined;
+const music = new MusicCommands(musicRoot, musicStore);
 const firefoxPath=firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH);
 const listFunnel = createFunnelList();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
@@ -325,6 +332,6 @@ client.on(Events.InteractionCreate, async i=>{
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
   music.voice.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id);
 });
-for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.stop();client.destroy();process.exit(0);});
+for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.shutdown();client.destroy();process.exit(0);});
 log("info", "startup");
 try { await client.login(token); } catch { log("error", "login_failed"); client.destroy(); process.exit(1); }
