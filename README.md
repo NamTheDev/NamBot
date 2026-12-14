@@ -23,6 +23,18 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 
 Server administration is performed outside Discord. Retired commands and stale controls are rejected. Music playback notices appear only in the active voice channel's chat. Only authorized callers can use commands; Administrator is not a bypass.
 
+## Selected post backups
+
+In the configured guild, the owner can save their own posts with `/backup link` or **Apps → Back up post**. The latter works when Discord withholds message text from ordinary fetches. Keep the original link. Use `/restore link` and confirm within 90 seconds to repost a missing message in its original channel. Reposts have new IDs, suppress mentions and are visible to current channel members.
+
+This version saves one explicitly selected post at a time. It does not crawl history or schedule automatic captures. It skips bots, webhooks, DMs, other guilds, the excluded chat and its threads. Only text and Discord attachments (8 MiB total per post) are supported. Links are retained as text. Edits require a new save. A missing attachment on a still-present post does not trigger reposting. Restores use the latest saved version and require Discord error 10008. An interrupted send remains locked against duplicate retries.
+
+### Storage and deletion
+
+The owner requests storage by selecting a post. The dedicated local worker encrypts saved text, attachment bytes, identifiers and revisions for recovery. It stores keyed lookup hashes and a delivery ledger. No third-party analytics receive archive data. Use `/backup link forget:true` to erase the saved post and its revisions. This does not erase copies already reposted on Discord. Contact the bot operator for corrections or deletion if a channel or account becomes unavailable.
+
+Install the worker separately before deploying the command adapter. Adjust the host paths and service group in [the unit template](deploy/nambot-archive.service). Provide ARCHIVE_OWNER and ARCHIVE_GUILD through a root-only environment file. The service creates a random key on first start in its private data directory. Preserve the key with the database. Losing it makes the archive unreadable. The bot communicates over a local Unix socket. Protect the service and bot accounts as trusted principals. Run `bun run check` and `bun run test` before deployment.
+
 ## Presence
 
 NamBot advertises Online and displays a random one-line way to say “Life is good” from 20 languages in [`src/presence.ts`](src/presence.ts) every 15 seconds. It sends the raw code without surrounding quotes and skips immediate repeats. The snippets are display-only: they are never executed, downloaded, or generated at runtime.

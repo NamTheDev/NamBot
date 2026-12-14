@@ -1,0 +1,29 @@
+[Unit]
+Description=NamBot encrypted archive worker
+After=local-fs.target
+[Service]
+User=nambot-archive
+Group=phlegmatic
+EnvironmentFile=/etc/nambot-archive.conf
+RuntimeDirectory=nambot-archive
+RuntimeDirectoryMode=0750
+BindPaths=/home/phlegmatic/archive/nambot-v1:/run/nambot-archive/data
+WorkingDirectory=/run/nambot-archive/data
+ExecStart=/usr/bin/bun /usr/local/lib/nambot-archive/archive-worker.ts
+Restart=on-failure
+RestartSec=5
+UMask=0077
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

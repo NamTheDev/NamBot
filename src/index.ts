@@ -1,3 +1,4 @@
+import { archiveCommands, archiveInteraction } from "./archive-command";
 import { isFormerOwnerCommand, isOwnerControl, privateReply, staleGlobalCommands } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
@@ -124,6 +125,7 @@ client.once(Events.ClientReady, async c=>{
         log("info","retired_guild_command_removed",{command:command.name});
       }
     }
+    for (const cmd of archiveCommands) await target.commands.create(cmd.toJSON());
     void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
@@ -134,6 +136,12 @@ const privateGuildHelp = "\n**/music** — Play local Jellyfin tracks in the con
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
+  try { if(await archiveInteraction(i,owner,guild))return; }
+  catch {
+    log("warn","archive_request_failed");
+    if(i.isRepliable()&&i.deferred)await i.editReply("Archive operation could not be verified. Check the original channel before retrying.").catch(()=>{});
+    return;
+  }
   if(i.isAutocomplete()){
     if(i.commandName!=="music")return;
     let choices:{name:string;value:string}[]=[];
@@ -219,7 +227,8 @@ client.on(Events.InteractionCreate, async i=>{
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
-    const result = help+(i.guildId===guild ? privateGuildHelp : "");
+    const result = help+(i.guildId===guild ? privateGuildHelp : "")+
+      (i.guildId===guild && i.user.id===owner ? "\n**/backup** — Save your post by link, or use Apps → Back up post. Use forget:true to erase it.\n**/restore** — Preview a missing post by its original link, then confirm." : "");
     await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
