@@ -14,20 +14,14 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register ordinary commands globally, the owner menu in the configured guild, and the same owner menu for User Install when available.
+Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register help globally (including User Install when enabled) and music in the configured guild.
 
 ## Commands
 
-- `/owner`: one private menu for host status, Minecraft, Firefox, Funnel, system maintenance, and optional Keep workspace codes.
-- `/status minecraft`: Minecraft container state, health and resources.
-- `/status bot`: NamBot uptime, gateway latency and process resources.
-- `/help`: display the command guide.
+- `/help`: display the private command guide.
+- `/music`: private music controls in the configured guild.
 
-Command replies are private. Music playback notices appear in the active regular voice channel’s chat. Only `/status minecraft` and `/status bot` offer Reveal; `/owner` never offers Reveal. The owner can press Reveal to publish the exact original result in the same channel, subject to Discord permissions. Reveal expires after 15 minutes or a bot restart; no command is re-executed. Status reports omit hostnames, IP addresses, credentials, environment variables and raw logs. Container names and resource metrics are included.
-
-Only the exact configured owner can start commands; Administrator does not bypass that check. In the configured guild, use `/owner` from the Guild Install. In a bot DM or a private channel that supports personal apps, use `/owner` from your own User Install. The bot rechecks the user ID and the authorizing installation on every click. The guild menu defaults disabled for regular members. Discord may still show its name to Administrators; if the configured owner is not an Administrator, an authorized server manager can grant access under **Server Settings → Integrations → NamBot**.
-
-The menu has **Host status**, **Toggle Minecraft**, **Toggle Firefox** (when configured), **List public links** (read-only), and **Update & reboot** (when configured). Every result is private and has no Reveal. **Create Keep code** appears only in the configured guild when signing is set up; it issues a ten-minute workspace creation code privately. No guild role or permission override is modified by NamBot. The process requires Docker access; Docker group membership is root-equivalent.
+Server administration is performed outside Discord. Retired commands and stale controls are rejected. Music playback notices appear only in the active voice channel's chat. Only authorized callers can use commands; Administrator is not a bypass.
 
 ## Presence
 
@@ -60,7 +54,7 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 
 ### Security
 
-Authorized commands have independent cooldowns: status 5 seconds (shared across subcommands), Minecraft toggle 10 seconds, help 1 second. Reveal remains single-use. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
+Help has a one-second cooldown. Music retains its existing authorization and control safeguards. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
 
 ## Local Jellyfin music
 
@@ -83,30 +77,6 @@ The queue holds 25 upcoming tracks and is saved to private local SQLite (`state/
 
 NamBot joins self-deafened: it plays music but does not listen to voice chat.
 
-## Keep workspace codes
+## Homeserver operations
 
-Set `KEEP_CODE_SIGNING_KEY_FILE` in the untracked `config.json` to enable **Create Keep code** in `/owner`. The button is available only to the exact configured owner in the approved guild, not in DMs. Former friend access is retired; pairing codes can still be shared to join an existing workspace. Each invocation signs a fresh, single-use code with the private local signing key (64 hex characters shared with the Keep API deployment). It expires after 10 minutes and is sent as a standalone, token-only code block in an ephemeral reply without Reveal. Instructions and the Keep link stay outside the block. No code-issuing endpoint exists on the public Keep API. Keep the signing-key file readable only by the bot’s service account, and never post issued codes in a public channel. It does not grant access to an existing Keep workspace or change the authorization of other commands. Never commit real Discord IDs or workspace credentials.
-
-### Optional remote Firefox button
-
-Set `FIREFOX_TOGGLE_PATH` in the untracked `.env` to an absolute path to the local Firefox toggle helper. NamBot runs it without a shell, arguments, or sudo. Only the configured owner can use **Toggle Firefox** under `/owner`. The result is private. The helper should only change the private browser container, not publish a public route.
-
-### Homeserver operations
-
-Use **List public links** in `/owner` to see public Funnel URLs. The list is read-only; NamBot does not provide a Funnel toggle.
-
-**Update & reboot** updates running Jellyfin and File Browser images managed by the homeserver’s main Compose project, then upgrades Arch Linux with `pacman -Syu`. It does not upgrade pinned or locally built app images, start stopped services, remove volumes, or prune images. A failed update does not schedule a reboot. NamBot replies privately once to acknowledge the request. The configured server-log channel receives the update, reboot, startup, completion or failure notices, labeled **[SYSTEM OPERATION]**. Each notice includes its own native Discord timestamp (`<t:UNIX_SECONDS:f>`), displayed in the reader’s local date and time. Raw Docker and package output stays in the homeserver journal. Pressing the button starts maintenance without additional options.
-
-These buttons require the configured owner and an authorized installation. Replies are private. Set `SERVER_UPDATE_CHANNEL_ID` locally to the designated guild text channel for maintenance notices. The bot needs View Channel and Send Messages there. Install `scripts/nambot-update-server` at `/usr/local/libexec/nambot-update-server`, owned by root and not writable by the bot user. This deployment relies on the homeserver’s existing user systemd and sudo configuration, and does not grant new privileges. Do not point it at a different machine without reviewing the Compose targets and permissions.
-
-On invocation NamBot announces the update and records phase failures without exposing raw logs. It posts the pre-reboot notice before scheduling a reboot in one minute. After a changed boot ID and a Discord reconnect, it posts a startup notice and a completion notice. Use **Host status** in `/owner` for uptime and container details. Restarting only NamBot does not trigger a reboot notice. See the user worker journal and pacman log for local diagnostics. See [Tailscale’s Serve/Funnel behavior](https://tailscale.com/docs/features/tailscale-funnel#requirements-and-limitations) and [Arch system maintenance](https://wiki.archlinux.org/title/System_maintenance).
-
-#### Report maintenance performed on the homeserver
-
-After verifying a manual or Gateway maintenance operation, run this from the deployed NamBot checkout:
-
-```bash
-bun run notify:maintenance -- meditord removed retire-meditord-20261207
-```
-
-Use a supported service and outcome (`removed`, `stopped`, `started`, `updated`, or `failed`) and a unique lowercase operation ID. NamBot posts the operation, verified result and host uptime to its configured guild’s maintenance channel, then returns the Discord message ID. For `failed`, optionally append one safe error reason: `permission-denied`, `service-unhealthy`, `verification-failed`, `command-failed`, `timeout`, or `unknown`. Put `--preview` before the service to print the report without posting. It does not run maintenance, accept arbitrary text, post secrets, or watch shell activity. This is for locally authorized operators; it is not a Discord command. Check Discord before retrying an uncertain post. The same operation ID gives the same short-window Discord deduplication nonce.
+Perform administrative operations outside Discord. Keep workspace pairing and existing workspaces are unaffected. The standalone maintenance reporter and startup notices remain available; no new Discord administration controls are registered.

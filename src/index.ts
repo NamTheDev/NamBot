@@ -1,8 +1,6 @@
-import { guildOwnerCommand, isFormerOwnerCommand, isOwnerControl, privateOperation, privateOwnerCommand, privateReply, replyOwnerControl, replyOwnerMenu, staleGlobalCommands, type OperationInteraction, type Operations } from "./owner-commands";
-import { createFunnelList } from "./funnel-command";
-import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation, runServerUpdate } from "./update-server";
+import { isFormerOwnerCommand, isOwnerControl, privateReply, staleGlobalCommands } from "./owner-commands";
+import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
-import { firefoxTogglePath, togglePrivateFirefox } from "./firefox-command";
 import { fileURLToPath } from "node:url";
 import { MusicQueueStore } from "./music-queue-store";
 import { MusicCommands, isGuardedMusicAction, musicAction, musicCommand } from "./music-command";
@@ -13,17 +11,11 @@ import { MusicAlbumSearch } from "./music-album-search";
 import { deliverMusicReply, musicPayload } from "./music-reply";
 import { Cooldowns } from "./cooldown";
 import { authorized } from "./auth";
-import { replyKeepCode, type KeepCodeAccess } from "./keep-code";
-import { RevealStore } from "./reveal";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
-import { serverStatus } from "./system";
-import { dockerStatus, minecraftStatus, toggleMinecraft } from "./docker";
-type CommandKind = "help" | "minecraft" | "bot";
+import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 const token = Bun.env.DISCORD_TOKEN;
-const { OWNER_ID: owner, GUILD_ID: guild, KEEP_CODE_SIGNING_KEY_FILE: keepSigningKeyFile } = await loadConfig();
-const keepAccess: KeepCodeAccess | null = keepSigningKeyFile ? {guildId:guild,ownerId:owner,file:keepSigningKeyFile} : null;
+const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const musicScope={owner,guild};
 const musicRoot = Bun.env.JELLYFIN_MUSIC_DIR;
@@ -32,16 +24,9 @@ const musicStore = musicRoot ? new MusicQueueStore(
   JSON.stringify([owner,guild,musicRoot]),
 ) : undefined;
 const music = new MusicCommands(musicRoot, musicStore);
-const firefoxPath=firefoxTogglePath(Bun.env.FIREFOX_TOGGLE_PATH);
-const listFunnel = createFunnelList();
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
-const retiredGuildCommands = new Set(["autoresponse","voice-suggestions"]);
-const commands = [
-  new SlashCommandBuilder().setName("status").setDescription("Check Minecraft or NamBot status")
-    .addSubcommand(c=>c.setName("minecraft").setDescription("Minecraft container health and resource usage"))
-    .addSubcommand(c=>c.setName("bot").setDescription("NamBot uptime, latency and process resources")),
-  new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot"),
-];
+const retiredCommands = new Set(["owner","status","autoresponse","voice-suggestions"]);
+const commands = [new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")];
 let activity: string = nextActivity();
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
@@ -118,12 +103,8 @@ client.once(Events.ClientReady, async c=>{
     } catch { log("warn", "global_registration_failed"); }
     // Clean only commands this deployment owns. The runtime rejects stale sensitive global calls.
     try {
-      for (const [, command] of await app.commands.fetch()) if (staleGlobalCommands.has(command.name) || retiredGuildCommands.has(command.name)) await command.delete();
+      for (const [, command] of await app.commands.fetch()) if (staleGlobalCommands.has(command.name) || retiredCommands.has(command.name)) await command.delete();
     } catch { log("warn","stale_global_cleanup_failed"); }
-    try {
-      await app.commands.create(privateOwnerCommand.toJSON());
-      log("info","owner_menu_registered");
-    } catch { log("warn","owner_menu_registration_failed"); }
     const target = await c.guilds.fetch(guild);
     if (global) {
       for (const command of await target.commands.fetch()) if (command[1].name === "ephemeral" || commands.some(x=>x.name===command[1].name)) await command[1].delete();
@@ -136,70 +117,22 @@ client.once(Events.ClientReady, async c=>{
     }
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
-    await target.commands.create(guildOwnerCommand.toJSON());
     for (const [, command] of await target.commands.fetch()) {
       if (command.type!==ApplicationCommandType.ChatInput) continue;
-      if (isFormerOwnerCommand(command.name) || retiredGuildCommands.has(command.name)) {
+      if (isFormerOwnerCommand(command.name) || retiredCommands.has(command.name)) {
         await command.delete();
         log("info","retired_guild_command_removed",{command:command.name});
       }
     }
-    log("info","owner_guild_menu_registered");
     void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope: global ? "global" : "guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/status minecraft** — Minecraft state and health.\n**/status bot** — NamBot uptime and resources.\nReplies are private. These status commands offer Reveal.";
-const privateGuildHelp = "\n**/owner** — Open private homeserver controls.\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music search** — Browse albums and track details privately.\n**/music dashboard** — Open private music controls.";
-function botStatus() {
-  const m = process.memoryUsage();
-  const cpu = process.cpuUsage();
-  const up = process.uptime();
-  return ["State: Online", "Uptime: "+Math.floor(up/3600)+"h "+Math.floor(up/60)%60+"m "+Math.floor(up)%60+"s", "Gateway latency: "+(client.ws.ping < 0 ? "Unavailable" : client.ws.ping+" ms"), "Process RAM (RSS): "+(m.rss/1024**2).toFixed(1)+" MiB", "Heap used: "+(m.heapUsed/1024**2).toFixed(1)+" MiB", "CPU time: "+((cpu.user+cpu.system)/1e6).toFixed(2)+" s", "Bun: "+Bun.version].join("\n");
-}
-async function combinedStatus() {
-  const [host, docker] = await Promise.allSettled([serverStatus(),dockerStatus()]);
-  return "**Host**\n"+(host.status==="fulfilled"?host.value:"Host status unavailable.")+"\n\n**Docker**\n"+(docker.status==="fulfilled"?docker.value:"Docker status unavailable.");
-}
+const help = "**/help** — Show this guide. Replies are private.";
+const privateGuildHelp = "\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music search** — Browse albums and track details privately.\n**/music dashboard** — Open private music controls.";
 const cooldowns = new Cooldowns();
-async function updateFromOwner(i:OperationInteraction) {
-  await i.deferReply({flags:MessageFlags.Ephemeral});
-  let announced=false;
-  try {
-    const channel=await updateChannel();
-    await i.editReply({content:"Update requested. Status will appear in the server-log channel.",allowedMentions:noticeMentions});
-    await runServerUpdate({
-      confirmed:true,
-      report:async message => {if(!announced) await i.followUp(privateReply(message));},
-      announceStatus:async message => {
-        await channel.send({content:formatSystemOperation(message),allowedMentions:noticeMentions});
-        announced=true;
-      },
-      announceReboot:async () => {
-        await channel.send({
-          content:formatSystemOperation("rebooting server\nDocker and Arch Linux update steps finished. The reboot will be scheduled for one minute from now."),
-          allowedMentions:noticeMentions,
-        });
-      },
-    });
-  } catch {
-    log("warn","homeserver_control_failed");
-    await i.editReply({content:"The homeserver command couldn’t finish. Check server status before retrying.",allowedMentions:noticeMentions}).catch(()=>{});
-  }
-}
-const ownerOperations: Operations={
-  host:privateOperation(combinedStatus,()=>cooldowns.take("status")),
-  mc:privateOperation(toggleMinecraft,()=>cooldowns.take("mc")),
-  "funnel-list":privateOperation(listFunnel),
-  ...(firefoxPath?{firefox:privateOperation(()=>togglePrivateFirefox(firefoxPath),()=>cooldowns.take("firefox"))}:{}),
-  ...(updateChannelId?{update:updateFromOwner}:{}),
-};
-if (keepAccess) ownerOperations["keep-code"] = i=>replyKeepCode(i,keepAccess);
 const mentions = {parse: [] as []};
-const reveals = new RevealStore();
-const cleanup = setInterval(()=>reveals.cleanup(),60000);
-cleanup.unref();
 client.on(Events.InteractionCreate, async i=>{
   if(i.isAutocomplete()){
     if(i.commandName!=="music")return;
@@ -248,22 +181,12 @@ client.on(Events.InteractionCreate, async i=>{
     return;
   }
   if (!i.isChatInputCommand() && !i.isButton()) return;
-  if (i.isButton() && isOwnerControl(i.customId)) {
-    try { await replyOwnerControl(i,owner,guild,ownerOperations); }
-    catch { log("warn","owner_control_reply_failed"); }
+  if ((i.isButton() && (isOwnerControl(i.customId) || i.customId.startsWith("reveal:"))) ||
+      (i.isChatInputCommand() && (retiredCommands.has(i.commandName) || isFormerOwnerCommand(i.commandName)))) {
+    await i.reply(privateReply("This command or control has been retired.")).catch(()=>{});
     return;
   }
-  if (i.isChatInputCommand() && i.commandName === "owner") {
-    try { await replyOwnerMenu(i,owner,guild,ownerOperations); }
-    catch { log("warn","owner_menu_reply_failed"); }
-    return;
-  }
-  if (i.isChatInputCommand() && isFormerOwnerCommand(i.commandName)) {
-    await i.reply(privateReply("This command moved to /owner.")).catch(()=>{});
-    return;
-  }
-  if (i.isButton() && !i.customId.startsWith("reveal:")) return;
-  if(i.isChatInputCommand() && !["status","help","music"].includes(i.commandName)) return;
+  if (!i.isChatInputCommand() || !["help","music"].includes(i.commandName)) return;
   let musicGuard:ReturnType<MusicCommands["captureGuard"]>=undefined;
   if(i.isChatInputCommand()&&i.commandName==="music"){
     const action=musicAction(i);
@@ -281,20 +204,7 @@ client.on(Events.InteractionCreate, async i=>{
       return;
     }
   }
-  if (i.isButton()) {
-    const entry = reveals.take(i.customId,i.channelId,i.user.id);
-    if (!entry) {
-      await i.reply({content:"Reveal expired. Run the command again.",flags:MessageFlags.Ephemeral}).catch(()=>{});
-      return;
-    }
-    try {
-      await i.reply({embeds:[new EmbedBuilder().setTitle(entry.title).setDescription(entry.parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
-      for (const part of entry.parts.slice(1)) await i.followUp({content:part,allowedMentions:mentions});
-      log("info","result_revealed");
-    } catch { log("warn","reveal_failed"); if (!i.replied) await i.reply({content:"Unable to publish in this channel.",flags:MessageFlags.Ephemeral}).catch(()=>{}); }
-    return;
-  }
-  const wait = cooldowns.take(i.commandName === "status" ? "status" : i.commandName);
+  const wait = cooldowns.take(i.commandName);
   if (wait > 0) { await i.reply({content:"Please wait "+Math.ceil(wait/1000)+" seconds before trying again.",flags:MessageFlags.Ephemeral}).catch(()=>{}); return; }
   const started = performance.now();
   let command = i.commandName;
@@ -309,20 +219,8 @@ client.on(Events.InteractionCreate, async i=>{
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
-    const kind = (i.commandName==="status" ? i.options.getSubcommand() : i.commandName) as CommandKind;
-    if (!["help","minecraft","bot"].includes(kind)) { await i.editReply("Use /owner for private homeserver details."); return; }
-    command = i.commandName === "status" ? "status " + kind : i.commandName;
-    log("info", "command_started", {command});
-    const result = kind==="help" ? help+(i.guildId===guild ? privateGuildHelp : "\nOpen /owner in a DM with your User Install for your private controls.") : kind==="minecraft" ? await minecraftStatus() : botStatus();
-    const title = {help:"NamBot guide",minecraft:"Minecraft status",bot:"NamBot status"}[kind];
-    const parts = result.match(/[\s\S]{1,1900}/g) ?? ["No data."];
-    const components: ActionRowBuilder<ButtonBuilder>[] = [];
-    if (i.commandName === "status") {
-      const key = reveals.add(title,parts,i.channelId,i.user.id);
-      components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(key).setLabel("Reveal").setEmoji("👁️").setStyle(ButtonStyle.Secondary)));
-    }
-    await i.editReply({components,embeds:[new EmbedBuilder().setTitle(title).setDescription(parts[0]!).setColor(0xb4befe)],allowedMentions:mentions});
-    for(const part of parts.slice(1)) await i.followUp({content:part,flags:MessageFlags.Ephemeral,allowedMentions:mentions});
+    const result = help+(i.guildId===guild ? privateGuildHelp : "");
+    await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
     log("error", "command_failed", {command, duration_ms: Math.round(performance.now()-started)});
