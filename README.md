@@ -92,3 +92,5 @@ NamBot joins self-deafened: it plays music but does not listen to voice chat.
 ## Homeserver operations
 
 Perform administrative operations outside Discord. Keep workspace pairing and existing workspaces are unaffected. The standalone maintenance reporter and startup notices remain available; no new Discord administration controls are registered.
+
+HomeServer 2 recovery monitoring uses a separate restricted SSH status account, pinned host key and the existing HomeServer 1 monitor timer. `bun scripts/hs2-monitor.ts` checks authenticated connectivity, USB availability, backup/verification results and freshness, and emits only fault/recovery transitions after three failing samples. Discord delivery uses the existing configured guild text channel and receipt validation. No server administration or Discord history collection is enabled.
