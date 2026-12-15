@@ -2,7 +2,7 @@
 
 ## AI involvement
 
-ChatGPT assisted with selected-post recovery, encrypted local storage, host deployment and synthetic tests. No private member messages were used as test data. ChatGPT also assisted with the restricted cross-host recovery-status monitor and synthetic notification tests; the maintainer authorized the scope.
+ChatGPT assisted with selected-post recovery, encrypted local storage, host deployment and synthetic tests. No private member messages were used as test data. ChatGPT also assisted with the restricted cross-host recovery-status monitor and synthetic notification tests; the maintainer authorized the scope. ChatGPT also assisted with extending the monitor to the primary encrypted replica and testing its status transitions.
 
 OpenAI's ChatGPT assisted with designing and implementing NamBot, including Bun and TypeScript code, Discord slash commands, Docker management, structured logging, documentation, tests, and GitHub setup. The implementation was developed through interactions with the project maintainer.
 

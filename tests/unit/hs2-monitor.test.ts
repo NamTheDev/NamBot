@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { advance, acknowledge, observe, parseStatus, makeHs2Notice } from "../../src/hs2-monitor";
+import { advance, acknowledge, observe, observeReplica, parseStatus, makeHs2Notice } from "../../src/hs2-monitor";
 import type { State, Status } from "../../src/hs2-monitor";
 const now=1797304700;
 const healthy:Status={version:1,time:now,usb:true,backup:{attempt:now,success:now,result:"success"},verify:{attempt:now,success:now,result:"success"},backup_timer:true,verify_timer:true};
@@ -31,4 +31,30 @@ test("fixed safe notice and stable event nonce",()=>{
   expect(n.allowed_mentions).toEqual({parse:[]});
   expect(n.nonce).toBe(makeHs2Notice("backup","failed","hs2-backup-123-failure").nonce);
   expect(()=>makeHs2Notice("backup","failed","@everyone")).toThrow();
+});
+
+test("replica state detects inactive timer, bad status, failed and stale operations",()=>{
+  const raw=JSON.stringify({attempt:now,success:now,result:"success"});
+  expect(observeReplica(raw,true,now)).toBeNull();
+  expect(observeReplica(raw,false,now)).toBe("timer");
+  expect(observeReplica(null,true,now)).toBe("overdue");
+  expect(observeReplica("{",true,now)).toBe("overdue");
+  expect(observeReplica(JSON.stringify({attempt:now,success:now+600,result:"success"}),true,now)).toBe("overdue");
+  expect(observeReplica(JSON.stringify({attempt:now,success:now-31*3600,result:"success"}),true,now)).toBe("overdue");
+  expect(observeReplica(JSON.stringify({attempt:now,success:now-1,result:"failed"}),true,now)).toBe("failed");
+});
+test("primary replica notification follows receipt-gated failure and recovery",()=>{
+  let s:State={};
+  for(let i=0;i<3;i++) s=advance(s,{replica:"failed"},now+i);
+  expect(s.replica?.pending?.reason).toBe("failed");
+  const event=s.replica?.pending;
+  expect(event).toBeDefined();
+  expect(makeHs2Notice("replica",event!.reason,event!.id).content).toContain("HomeServer 1");
+  acknowledge(s,"replica");
+  s=advance(s,{replica:"failed"},now+3);
+  expect(s.replica?.pending).toBeUndefined();
+  s=advance(s,{replica:null},now+4);
+  expect(s.replica?.pending?.reason).toBe("recovered");
+  acknowledge(s,"replica");
+  expect(s.replica?.alerted).toBe(false);
 });

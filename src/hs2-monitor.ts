@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const checks = ["connection", "backup", "verify"] as const;
+export const checks = ["connection", "backup", "verify", "replica"] as const;
 export type Check = typeof checks[number];
 type Result = { attempt: number; success: number; result: "success" | "failed" | "unknown" };
 export type Status = { version: 1; time: number; usb: boolean; backup: Result; verify: Result; backup_timer: boolean; verify_timer: boolean };
@@ -16,7 +16,7 @@ export type Reason = keyof typeof reasons;
 export type Observation = Partial<Record<Check, Reason | null>>;
 export type Entry = { count: number; alerted: boolean; pending?: { id: string; reason: Reason } };
 export type State = Partial<Record<Check, Entry>>;
-const titles: Record<Check,string> = { connection: "Connectivity", backup: "USB backup", verify: "USB integrity check" };
+const titles: Record<Check,string> = { connection: "Connectivity", backup: "USB backup", verify: "USB integrity check", replica: "Off-device replica" };
 
 export function parseStatus(raw: string, now: number): Status {
   if (raw.length > 4096) throw Error("Invalid status");
@@ -39,6 +39,19 @@ export function observe(s: Status | null, now: number): Observation {
   }
   return {connection:null, backup:!s.usb?"usb":op(s.backup,s.backup_timer,30*3600),
     verify:op(s.verify,s.verify_timer,8*86400)};
+}
+// The local replica recorder survives systemd unit garbage collection and reboots.
+export function observeReplica(raw: string | null, timerActive: boolean, now: number): Reason | null {
+  if (!timerActive) return "timer";
+  if (!raw || raw.length > 4096) return "overdue";
+  try {
+    const r=JSON.parse(raw);
+    const stamp=(n: unknown)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0 && n<=now+300;
+    if (!r || !stamp(r.attempt) || !stamp(r.success) || r.success>r.attempt ||
+        !["success","failed"].includes(r.result)) return "overdue";
+    if (r.result==="failed") return "failed";
+    return !r.success || now-r.success>30*3600 ? "overdue" : null;
+  } catch { return "overdue"; }
 }
 export function advance(state: State, obs: Observation, now: number): State {
   const next=structuredClone(state);
@@ -64,7 +77,7 @@ export function acknowledge(state: State, check: Check): void {
 export function makeHs2Notice(check: Check, reason: Reason, id: string) {
   if (!checks.includes(check) || !Object.hasOwn(reasons,reason) || !/^hs2-[a-z]+-[0-9]+-(failure|recovery|test)$/.test(id)) throw Error("Invalid event");
   return {
-    content: [`**HomeServer 2 — ${titles[check]} ${reason==="recovered"?"recovered":"alert"}**`,
+    content: [`**HomeServer ${check==="replica"?"1":"2"} — ${titles[check]} ${reason==="recovered"?"recovered":"alert"}**`,
       reasons[reason], "Event-driven recovery monitoring; no private data included."].join("\n"),
     nonce:createHash("sha256").update(id).digest("hex").slice(0,24),
     enforce_nonce:true as const,allowed_mentions:{parse:[] as []},

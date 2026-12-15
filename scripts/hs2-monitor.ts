@@ -7,7 +7,7 @@ import { REST, Routes } from "discord.js";
 import type { RESTGetAPIChannelResult, RESTPostAPIChannelMessageResult } from "discord.js";
 import { loadConfig } from "../src/config";
 import { deliverMaintenanceNotice } from "../src/maintenance-notice";
-import { acknowledge, advance, checks, makeHs2Notice, observe, parseStatus } from "../src/hs2-monitor";
+import { acknowledge, advance, checks, makeHs2Notice, observe, observeReplica, parseStatus } from "../src/hs2-monitor";
 import type { State, Status } from "../src/hs2-monitor";
 
 const run=promisify(execFile);
@@ -40,7 +40,16 @@ try {
     let state:State={};
     try { state=JSON.parse(await readFile(file,"utf8")); }
     catch(e:any) { if(e?.code!=="ENOENT") throw e; }
-    state=advance(state,observe(status,now),now);
+    let replicaRaw:string|null=null;
+    let replicaTimer=false;
+    try {
+      replicaRaw=await readFile(join(homedir(),".local/state/hs1-replication/status.json"),"utf8");
+    } catch { /* Missing or unreadable status is not healthy. */ }
+    try {
+      const r=await run("/usr/bin/systemctl",["--user","is-active","hs1-replicate.timer"],{timeout:4000,maxBuffer:1024});
+      replicaTimer=r.stdout.trim()==="active";
+    } catch { /* Inactive or unavailable timer is not healthy. */ }
+    state=advance(state,{...observe(status,now),replica:observeReplica(replicaRaw,replicaTimer,now)},now);
     await save(state);
     for(const check of checks){
       const pending=state[check]?.pending;
