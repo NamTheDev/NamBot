@@ -58,3 +58,16 @@ test("primary replica notification follows receipt-gated failure and recovery",(
   acknowledge(s,"replica");
   expect(s.replica?.alerted).toBe(false);
 });
+
+test("manual mode ignores disabled timers, disconnected idle USB and snapshot age, but not failures",()=>{
+  const old={attempt:now-900000,success:now-900000,result:"success" as const};
+  const manual={...healthy,usb:false,backup_timer:false,verify_timer:false,backup:old,verify:old};
+  expect(observe(manual,now,true)).toEqual({connection:null,backup:null,verify:null});
+  expect(observe(null,now,true)).toEqual({connection:"unreachable"});
+  expect(observe({...manual,backup:{...old,result:"failed"}},now,true).backup).toBe("failed");
+  expect(observe({...manual,verify_timer:true},now,true).verify).toBe("unexpected_timer");
+  expect(observeReplica(JSON.stringify(old),false,now,true)).toBeNull();
+  expect(observeReplica(JSON.stringify({...old,result:"failed"}),false,now,true)).toBe("failed");
+  expect(observeReplica(null,false,now,true)).toBe("invalid_status");
+  expect(observeReplica(JSON.stringify(old),true,now,true)).toBe("unexpected_timer");
+});

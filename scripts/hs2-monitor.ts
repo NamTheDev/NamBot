@@ -49,7 +49,8 @@ try {
       const r=await run("/usr/bin/systemctl",["--user","is-active","hs1-replicate.timer"],{timeout:4000,maxBuffer:1024});
       replicaTimer=r.stdout.trim()==="active";
     } catch { /* Inactive or unavailable timer is not healthy. */ }
-    state=advance(state,{...observe(status,now),replica:observeReplica(replicaRaw,replicaTimer,now)},now);
+    const manualOnly = Bun.env.RECOVERY_MANUAL_ONLY === "1";
+    state=advance(state,{...observe(status,now,manualOnly),replica:observeReplica(replicaRaw,replicaTimer,now,manualOnly)},now);
     await save(state);
     for(const check of checks){
       const pending=state[check]?.pending;

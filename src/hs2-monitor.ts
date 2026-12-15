@@ -8,6 +8,8 @@ const reasons = {
   unreachable: "Authenticated status unavailable. Check power and private network.",
   usb: "Recovery USB unavailable. Check its connection.",
   timer: "Recovery timer inactive. Check the service configuration.",
+  unexpected_timer: "An automatic recovery timer is active in manual-only mode.",
+  invalid_status: "Recovery operation status is missing or invalid. Check the local recorder.",
   failed: "Latest recovery operation failed. Check the local service result.",
   overdue: "No recent successful recovery operation. Check the schedule.",
   recovered: "Condition returned to normal.",
@@ -29,29 +31,34 @@ export function parseStatus(raw: string, now: number): Status {
     !result(s.backup) || !result(s.verify)) throw Error("Invalid status");
   return s;
 }
-export function observe(s: Status | null, now: number): Observation {
+export function observe(s: Status | null, now: number, manualOnly = false): Observation {
   if (!s) return {connection:"unreachable"};
   function op(r: Result, timer: boolean, limit: number): Reason|null {
-    if (!timer) return "timer";
+    if (manualOnly && timer) return "unexpected_timer";
+    if (!manualOnly && !timer) return "timer";
     if (r.result==="failed") return "failed";
+    if (manualOnly) return r.result === "unknown" || !r.success ? "invalid_status" : null;
     if (!r.success || now-r.success>limit) return "overdue";
     return null;
   }
-  return {connection:null, backup:!s.usb?"usb":op(s.backup,s.backup_timer,30*3600),
+  return {connection:null, backup:!manualOnly && !s.usb?"usb":op(s.backup,s.backup_timer,30*3600),
     verify:op(s.verify,s.verify_timer,8*86400)};
 }
 // The local replica recorder survives systemd unit garbage collection and reboots.
-export function observeReplica(raw: string | null, timerActive: boolean, now: number): Reason | null {
-  if (!timerActive) return "timer";
-  if (!raw || raw.length > 4096) return "overdue";
+export function observeReplica(raw: string | null, timerActive: boolean, now: number, manualOnly = false): Reason | null {
+  if (manualOnly && timerActive) return "unexpected_timer";
+  if (!manualOnly && !timerActive) return "timer";
+  const invalid = manualOnly ? "invalid_status" : "overdue";
+  if (!raw || raw.length > 4096) return invalid;
   try {
     const r=JSON.parse(raw);
     const stamp=(n: unknown)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0 && n<=now+300;
     if (!r || !stamp(r.attempt) || !stamp(r.success) || r.success>r.attempt ||
-        !["success","failed"].includes(r.result)) return "overdue";
+        !["success","failed"].includes(r.result)) return invalid;
     if (r.result==="failed") return "failed";
+    if (manualOnly) return r.success ? null : invalid;
     return !r.success || now-r.success>30*3600 ? "overdue" : null;
-  } catch { return "overdue"; }
+  } catch { return invalid; }
 }
 export function advance(state: State, obs: Observation, now: number): State {
   const next=structuredClone(state);
