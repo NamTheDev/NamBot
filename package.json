@@ -16,7 +16,6 @@
     "test": "bun test tests/unit",
     "check": "tsc --noEmit",
     "test:integration": "bun test tests/integration",
-    "notify:maintenance": "bun scripts/maintenance-notice.ts",
-    "check:bend": "bash scripts/check-bend.sh"
+    "notify:maintenance": "bun scripts/maintenance-notice.ts"
   }
 }

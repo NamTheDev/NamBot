@@ -6,7 +6,7 @@ import {RevealStore} from "../../src/reveal";
 
 const booleans=[false,true] as const;
 
-test("Bend preserves ordinary, strict-owner and guild-command authorization tables",()=>{
+test("TypeScript preserves ordinary, strict-owner and guild-command authorization tables",()=>{
   for(const own of booleans) for(const guild of booleans) for(const personal of booleans){
     expect(permits(CommandPolicy.ordinary(actor(own),bit(guild),bit(personal)))).toBe(own&&(guild||personal));
     for(const scope of ["HomeGuild","Private","Elsewhere"] as const)
@@ -18,7 +18,7 @@ test("Bend preserves ordinary, strict-owner and guild-command authorization tabl
   expect(authorized("123456789012345678","guild",undefined,"123456789012345679","guild")).toBe(false);
 });
 
-test("Bend preserves reveal, busy and cooldown decisions and exact expiry boundaries",()=>{
+test("TypeScript preserves reveal, busy and cooldown decisions and exact expiry boundaries",()=>{
   for(const expired of booleans) for(const channel of booleans) for(const user of booleans)
     expect(permits(CommandPolicy.reveal_access(bit(expired),bit(channel),bit(user)))).toBe(!expired&&channel&&user);
   for(const busy of booleans) for(const wait of booleans)
@@ -38,7 +38,7 @@ test("Bend preserves reveal, busy and cooldown decisions and exact expiry bounda
   expect(cooldown.take("status")).toBe(0);
 });
 
-test("Bend preserves container and music routing priorities",()=>{
+test("TypeScript preserves container and music routing priorities",()=>{
   for(const [phase,action] of [["Running","StopContainer"],["Stopped","StartContainer"],["OtherContainerState","LeaveContainer"]] as const)
     expect(MinecraftPolicy.minecraft({$:phase}).$).toBe(action);
   for(const other of booleans) for(const full of booleans) for(const playing of booleans)
@@ -50,7 +50,7 @@ test("Bend preserves container and music routing priorities",()=>{
     expect(MusicPolicy.music_access(bit(guild),bit(configured)).$).toBe(!guild?"WrongGuild":!configured?"NoLibrary":"MusicReady");
 });
 
-test("Bend preserves maintenance admission, notice destinations and fixed timing",()=>{
+test("TypeScript preserves maintenance admission, notice destinations and fixed timing",()=>{
   for(const confirmed of booleans) for(const busy of booleans)
     expect(MaintenancePolicy.update_entry(bit(confirmed),bit(busy)).$).toBe(!confirmed?"Unconfirmed":busy?"UpdateBusy":"CanCheckUpdate");
   for(const expired of booleans) for(const changed of booleans)
