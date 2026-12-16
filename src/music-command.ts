@@ -11,17 +11,7 @@ import { musicPresentation } from "./music-presentation";
 import type { MusicReply } from "./music-reply";
 
 export const musicCommand = new SlashCommandBuilder()
-  .setName("music").setDescription("Play local Jellyfin music in Discord voice")
-  .addSubcommand(c => c.setName("search").setDescription("Browse albums and view track details"))
-  .addSubcommand(c => c.setName("play").setDescription("Play or queue a local track")
-    .addStringOption(o => o.setName("query").setDescription("Track ID from search, or a unique match").setRequired(true).setMinLength(1).setMaxLength(120).setAutocomplete(true)))
-  .addSubcommand(c => c.setName("resume").setDescription("Resume a saved music queue"))
-  .addSubcommand(c => c.setName("queue").setDescription("Show what is playing and what is next"))
-  .addSubcommand(c => c.setName("skip").setDescription("Skip the current track"))
-  .addSubcommand(c => c.setName("stop").setDescription("Stop playback, clear the queue, and leave voice"))
-  .addSubcommand(c=>c.setName("transfer-host").setDescription("Transfer playback hosting to a person in the current voice channel")
-    .addUserOption(o=>o.setName("user").setDescription("New playback host").setRequired(true)))
-  .addSubcommand(c=>c.setName("dashboard").setDescription("Open your private music controls"));
+  .setName("music").setDescription("Open your private music dashboard");
 
 const label = (track: Track) => escapeMarkdown(track.label).slice(0, 130);
 const choices = (tracks: readonly Track[], count = 8) => tracks.slice(0, count).map(track =>
@@ -207,7 +197,7 @@ export class MusicCommands {
       const cur=this.voice.snapshot();
       if(!cur.current&&!cur.queue.length)return present("Nothing is playing or queued.",true,"queue",[]);
       return present([
-        cur.current?"**Playing:** "+label(cur.current):this.voice.channelId?"Connecting to voice…":"Saved queue — use /music resume.",
+        cur.current?"**Playing:** "+label(cur.current):this.voice.channelId?"Connecting to voice…":"Saved queue — use Resume in /music.",
         cur.queue.length?"**Up next:**\n"+choices(cur.queue):"The queue is empty.",
         cur.queue.length>8?"+"+(cur.queue.length-8)+" more in the queue.":"",
       ].filter(Boolean).join("\n"),true,"queue",cur.queue,cur.current?{current:cur.current}:{saved:!this.voice.channelId});
@@ -228,7 +218,7 @@ export class MusicCommands {
     if(!first)return reply("No local tracks matched.");
     const listing=choices(tracks)+(tracks.length>8?"\n+"+(tracks.length-8)+" more. Try a narrower search.":"");
     if(kind==="search")return present(listing,true,"search",tracks,{root:this.library.root});
-    if(tracks.length>1)return reply("More than one match. Use a track ID with /music play:\n"+listing);
+    if(tracks.length>1)return reply("More than one match. Choose a track in the /music dashboard:\n"+listing);
     return (await this.playTrack(i,scope,first)).reply;
   }
 }

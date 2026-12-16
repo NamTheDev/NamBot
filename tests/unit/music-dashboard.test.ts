@@ -27,6 +27,7 @@ function mock(options: {
     isFromMessage: () => kind === "modal",
     reply: async (payload: TestReply) => { seen.push({ kind: "reply", payload }); return { resource: { message: { id: responseId } } }; },
     deferReply: async (payload: TestReply) => { seen.push({ kind: "defer", payload }); afterDefer?.(); },
+    update: async (payload: TestReply) => { seen.push({kind:"update",payload}); },
     editReply: async (payload: TestReply) => { seen.push({ kind: "edit", payload }); return { id: responseId }; },
     deleteReply: async () => { seen.push({ kind: "delete" }); },
     showModal: async (modal: { toJSON(): { custom_id: string; components?: unknown[] } }) => { seen.push({ kind: "modal", modal: modal.toJSON() }); },
@@ -44,12 +45,13 @@ const resultId = (payload: TestReply | undefined) => {
 };
 
 function setup() {
-  let stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0;
+  let browseCount=0, stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0;
   const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
   const reasons: MusicDashboardActions = {
     mayOpen: () => allows,
     may: (_i, action) => allows && (!onlyTransfer || action === "transfer-host") && (action !== "play" || canPlay),
     guard: () => stamp,
+    browse: async () => { browseCount++; },
     find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
     run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: true }; },
   };
@@ -63,7 +65,7 @@ function setup() {
     expect(await ui.handle(event.interaction as unknown as Parameters<typeof ui.handle>[0])).toBe(true);
     return event.seen;
   };
-  return { open, hit, calls, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
+  return { open, hit, calls, browses:()=>browseCount, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
     deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, transferOnly: () => { onlyTransfer = true; } };
 }
 
@@ -71,7 +73,7 @@ test("panel is private, includes all requested controls, and binds the original 
   const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
   expect(payload?.flags).toBe(MessageFlags.Ephemeral);
   expect(payload?.components).toHaveLength(3);
-  for (const name of ["play", "search", "queue", "skip", "stop", "resume", "transfer-host"])
+  for (const name of ["play", "search", "queue", "skip", "stop", "resume", "albums", "refresh", "transfer-host"])
     expect(panelId(payload,name)).toEndWith(":" + name);
   const customId = panelId(payload, "queue");
   for (const extra of [{actor:TARGET},{guild:"other-guild"},{channel:"other-chat"},{source:"other-message"}]) {
@@ -157,7 +159,7 @@ test("a transferred host sees only the handoff control", async () => {
   const f = setup();
   f.transferOnly();
   const view = await f.open(), payload=view.seen[0]?.payload;
-  expect(payload?.components).toHaveLength(1);
+  expect(payload?.components).toHaveLength(2);
   expect(panelId(payload,"transfer-host")).toEndWith(":transfer-host");
   expect(payload?.flags).toBe(MessageFlags.Ephemeral);
 });
@@ -168,4 +170,24 @@ test("Resume is routed through the private authorized dashboard", async () => {
   expect((await f.hit(mock({kind:"button",customId,actor:TARGET})))[0]?.kind).toBe("reply");
   expect((await f.hit(mock({kind:"button",customId}))).map(x=>x.kind)).toEqual(["defer","edit"]);
   expect(f.calls).toEqual([{request:{action:"resume"},guard:undefined}]);
+});
+
+
+test("Albums is available only from the authorized dashboard", async()=> {
+ const f=setup(), view=await f.open(), customId=panelId(view.seen[0]?.payload,"albums");
+ await f.hit(mock({kind:"button",customId,actor:TARGET}));
+ expect(f.browses()).toBe(0);
+ await f.hit(mock({kind:"button",customId}));
+ expect(f.browses()).toBe(1);
+});
+
+test("Refresh re-arms stale playback controls without another slash command",async()=>{
+ const f=setup(), view=await f.open(), payload=view.seen[0]?.payload;
+ const stop=panelId(payload,"stop");
+ f.change();
+ expect((await f.hit(mock({kind:"button",customId:stop})))[0]?.kind).toBe("reply");
+ const refreshed=await f.hit(mock({kind:"button",customId:panelId(payload,"refresh")}));
+ expect(refreshed[0]?.kind).toBe("update");
+ await f.hit(mock({kind:"button",customId:stop}));
+ expect(f.calls).toEqual([{request:{action:"stop"},guard:f.stamp()}]);
 });

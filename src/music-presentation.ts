@@ -163,10 +163,10 @@ export async function musicPresentation(action: Action, tracks: readonly Track[]
     const noun = search ? total === 1 ? "match" : "matches" : "queued";
     const count = total + " " + noun + (total > MAX_RESULTS ? " · showing first " + MAX_RESULTS : "");
     const blocks: string[] = [];
-    if (search) blocks.push("**" + count + "**\nChoose a result in `/music play`, or use its track ID.");
+    if (search) blocks.push("**" + count + "**\nChoose a track using Play in `/music`.");
     else {
       if (current) blocks.push(["**Now playing**", title(current), compact(current)].filter(Boolean).join("\n"));
-      if (total) blocks.push(options.saved ? "**Saved queue · " + count + "**\nUse `/music resume` to continue." : "**Up next · " + count + "**");
+      if (total) blocks.push(options.saved ? "**Saved queue · " + count + "**\nUse Resume in `/music` to continue." : "**Up next · " + count + "**");
       else blocks.push(current ? "Nothing queued." : "Nothing is playing or queued.");
     }
     for (const [index, track] of tracks.slice(0, MAX_RESULTS).entries()) {

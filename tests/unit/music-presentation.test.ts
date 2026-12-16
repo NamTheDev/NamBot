@@ -27,7 +27,7 @@ test("search preserves stable IDs without leaking media paths; queue distinguish
   const found = Array.from({ length: 10 }, (_, i) => ({ ...base, id: i.toString(16).padStart(12, "0"), title: "Fixture track " + i }));
   const results = await musicPresentation("search", found);
   expect(results.embeds[0]?.description).toContain("10 matches · showing first 8");
-  expect(results.embeds[0]?.description).toContain("/music play");
+  expect(results.embeds[0]?.description).toContain("Play in `/music`");
   expect(results.embeds[0]?.fields).toBeUndefined();
   expect(results.embeds[0]?.description).toContain("**1. Fixture track 0**");
   expect(results.embeds[0]?.description).toContain("**Year:** 2023 · **Disc:** 2 · **Track:** 4");
@@ -83,6 +83,6 @@ test("a single Search match displays available tags as separate labeled lines", 
 
 test("saved queue clearly offers explicit resume", async () => {
   const result = await musicPresentation("queue", [base], {saved:true});
-  expect(result.embeds[0]?.description).toContain("/music resume");
+  expect(result.embeds[0]?.description).toContain("Resume in `/music`");
   expect(result.embeds[0]?.description).not.toContain("Now playing");
 });

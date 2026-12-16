@@ -138,7 +138,7 @@ export class MusicAlbumSearch {
     }};
   }
 
-  async show(i:ChatInputCommandInteraction):Promise<void>{
+  async show(i:ChatInputCommandInteraction|ButtonInteraction):Promise<void>{
     if(!this.may(i)){await i.reply({content:"Not authorized.",flags:MessageFlags.Ephemeral,allowedMentions:mentions});return;}
     await i.deferReply({flags:MessageFlags.Ephemeral});
     const tracks=await this.actions.load(i);
@@ -161,7 +161,7 @@ export class MusicAlbumSearch {
   }
 
   private async deny(i:Component){
-    await i.reply({content:"This search is unavailable or expired. Run /music search again.",
+    await i.reply({content:"This search is unavailable or expired. Open Albums from /music again.",
       flags:MessageFlags.Ephemeral,allowedMentions:mentions});
   }
 

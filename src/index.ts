@@ -4,16 +4,15 @@ import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } fro
 import { loadConfig } from "./config";
 import { fileURLToPath } from "node:url";
 import { MusicQueueStore } from "./music-queue-store";
-import { MusicCommands, isGuardedMusicAction, musicAction, musicCommand } from "./music-command";
+import { MusicCommands, isGuardedMusicAction, musicCommand } from "./music-command";
 import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
-import { commandChoices } from "./command-autocomplete";
 import { MusicDashboard } from "./music-dashboard";
 import { MusicAlbumSearch } from "./music-album-search";
-import { deliverMusicReply, musicPayload } from "./music-reply";
+import { musicPayload } from "./music-reply";
 import { Cooldowns } from "./cooldown";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
+import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, escapeMarkdown, Events, GatewayIntentBits, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
@@ -53,6 +52,8 @@ const musicDashboard=new MusicDashboard(guild,{
   mayOpen:i=>music.may(i,musicScope,"dashboard"),
   may:(i,action)=>music.may(i,musicScope,action),
   guard:(_i,action)=>music.guard(action),
+  browse:i=>musicAlbumSearch.show(i),
+  status:()=>{const {current,queue}=music.voice.snapshot();return (current?"**Playing:** "+escapeMarkdown(current.label).slice(0,180):"**"+(music.voice.channelId?"Connecting / idle":"Not playing")+"**")+"\n**Upcoming:** "+queue.length+" track(s)";},
   find:(i,query)=>music.find(i,musicScope,query),
   run:(i,request,expected)=>{
     const guarded=isGuardedMusicAction(request.action);
@@ -115,30 +116,11 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide. Replies are private.";
-const privateGuildHelp = "\n**/music** — Play local Jellyfin tracks in the configured server.\n**/music search** — Browse albums and track details privately.\n**/music dashboard** — Open private music controls.";
+const privateGuildHelp = "\n**/music** — Open the private dashboard for playback, search, albums, queue, resume, skip, stop and host transfer.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
-  if(i.isAutocomplete()){
-    if(i.commandName!=="music")return;
-    let choices:{name:string;value:string}[]=[];
-    try{
-      choices=commandChoices(i,owner,guild,{
-        music:query=>music.autocomplete(query),
-      });
-    }catch{log("warn","autocomplete_unavailable");}
-    await i.respond(choices).catch(()=>log("warn","autocomplete_reply_failed"));
-    return;
-  }
-  if(i.isChatInputCommand()&&i.commandName==="music"&&musicAction(i)==="search"){
-    try{await musicAlbumSearch.show(i);}
-    catch{
-      log("warn","music_album_search_unavailable");
-      if(i.deferred||i.replied)await i.editReply({content:"Unable to open the album browser.",allowedMentions:mentions}).catch(()=>{});
-      else await i.reply(privateReply("Unable to open the album browser.")).catch(()=>{});
-    }
-    return;
-  }
+  if(i.isAutocomplete()){ if(i.commandName==="music")await i.respond([]).catch(()=>{}); return; }
   if((i.isButton()||i.isStringSelectMenu())&&i.customId.startsWith("music-album:")){
     try{await musicAlbumSearch.handle(i);}
     catch{
@@ -148,7 +130,7 @@ client.on(Events.InteractionCreate, async i=>{
     }
     return;
   }
-  if(i.isChatInputCommand()&&i.commandName==="music"&&i.options.getSubcommand(false)==="dashboard"){
+  if(i.isChatInputCommand()&&i.commandName==="music"){
     try{await musicDashboard.show(i);}
     catch{
       log("warn","music_dashboard_unavailable");
@@ -171,38 +153,18 @@ client.on(Events.InteractionCreate, async i=>{
     await i.reply(privateReply("This command or control has been retired.")).catch(()=>{});
     return;
   }
-  if (!i.isChatInputCommand() || !["help","music"].includes(i.commandName)) return;
-  let musicGuard:ReturnType<MusicCommands["captureGuard"]>=undefined;
-  if(i.isChatInputCommand()&&i.commandName==="music"){
-    const action=musicAction(i);
-    if(!action||!music.may(i,musicScope,action)){
-      await i.reply(privateReply("Not authorized.")).catch(()=>{});
-      return;
-    }
-    // Capture even an absent track/session before Discord's defer can yield.
-    musicGuard=music.captureGuard(action);
-  } else {
-    if(!guildCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||i.commandGuildId!==guild){
-      log("warn","authorization_denied");
-      await i.reply(privateReply("Not authorized.")).catch(()=>{});
-      return;
-    }
+  if (!i.isChatInputCommand() || i.commandName!=="help") return;
+  if(!guildCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||i.commandGuildId!==guild){
+    log("warn","authorization_denied");
+    await i.reply(privateReply("Not authorized.")).catch(()=>{});
+    return;
   }
   const wait = cooldowns.take(i.commandName);
   if (wait > 0) { await i.reply({content:"Please wait "+Math.ceil(wait/1000)+" seconds before trying again.",flags:MessageFlags.Ephemeral}).catch(()=>{}); return; }
   const started = performance.now();
-  let command = i.commandName;
+  const command = i.commandName;
   try {
     await i.deferReply({flags:MessageFlags.Ephemeral});
-    if (i.commandName === "music") {
-      const group = i.options.getSubcommandGroup(false);
-      command = "music " + (group ? group + " " : "") + i.options.getSubcommand();
-      log("info", "command_started", {command});
-      const result = await music.run(i, musicScope, musicGuard);
-      await deliverMusicReply(i, result);
-      log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
-      return;
-    }
     const result = help+privateGuildHelp;
     await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});

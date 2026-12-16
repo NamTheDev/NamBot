@@ -22,6 +22,8 @@ export interface MusicDashboardActions {
   mayOpen(i: MusicDashboardInteraction): boolean;
   may(i: MusicDashboardInteraction, action: Action): boolean;
   guard(i: MusicDashboardInteraction, action: Guarded): MusicDashboardGuard;
+  browse?(i: ButtonInteraction): Promise<void>;
+  status?(i: MusicDashboardInteraction): string;
   find(i: MusicDashboardInteraction, query: string): readonly Choice[] | Promise<readonly Choice[]>;
   run(i: MusicDashboardInteraction, request: MusicDashboardRequest, expected?: MusicDashboardGuard): MusicReply | Promise<MusicReply>;
 }
@@ -83,27 +85,41 @@ export class MusicDashboard {
     finally { this.opening.delete(i.user.id); }
   }
 
-  private async showPanel(i: ChatInputCommandInteraction) {
-    const token = secret();
-    const guards = {
+  private guards(i: MusicDashboardInteraction) {
+    return {
       skip: this.actions.guard(i, "skip"),
       stop: this.actions.guard(i, "stop"),
       "transfer-host": this.actions.guard(i, "transfer-host"),
     };
+  }
+
+  private frame(i: MusicDashboardInteraction, token: string) {
     const id = (name: string) => PREFIX + "panel:" + token + ":" + name;
     const components: (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<UserSelectMenuBuilder>)[] = [];
     const available = buttons.filter(([action]) => this.actions.may(i, action));
     if (available.length) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...available.map(([action, label, style]) =>
       new ButtonBuilder().setCustomId(id(action)).setLabel(label).setStyle(style))));
-    if (this.actions.may(i, "resume")) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(id("resume")).setLabel("Resume").setStyle(ButtonStyle.Primary)));
+    const extra = new ActionRowBuilder<ButtonBuilder>();
+    if (this.actions.may(i, "resume")) extra.addComponents(
+      new ButtonBuilder().setCustomId(id("resume")).setLabel("Resume").setStyle(ButtonStyle.Primary));
+    if (this.actions.browse && this.actions.may(i, "search")) extra.addComponents(
+      new ButtonBuilder().setCustomId(id("albums")).setLabel("Albums").setStyle(ButtonStyle.Secondary));
+    if (this.actions.may(i, "queue") || this.actions.may(i, "transfer-host")) extra.addComponents(
+      new ButtonBuilder().setCustomId(id("refresh")).setLabel("Refresh").setStyle(ButtonStyle.Secondary));
+    if (extra.components.length) components.push(extra);
     if (this.actions.may(i, "transfer-host")) components.push(new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
-    if (!components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
+    const status = this.actions.may(i, "queue") ? this.actions.status?.(i) : undefined;
+    return { embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
+      .setDescription([status, "Only you can use this panel. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
+      components, allowedMentions: mentions };
+  }
+
+  private async showPanel(i: ChatInputCommandInteraction) {
+    const token = secret(), guards = this.guards(i), frame = this.frame(i, token);
+    if (!frame.components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
-    const sent = await i.reply({ embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
-      .setDescription("Only you can use this panel. If Discord dismisses it, open /music dashboard again.")],
-      components, flags: MessageFlags.Ephemeral, allowedMentions: mentions, withResponse: true });
+    const sent = await i.reply({ ...frame, flags: MessageFlags.Ephemeral, withResponse: true });
     const message = sent.resource?.message ?? await i.fetchReply();
     this.panels.delete(i.user.id);
     this.panels.set(i.user.id, { token, actor: i.user.id, channel: i.channelId, message: message.id, busy: false, guards });
@@ -111,7 +127,7 @@ export class MusicDashboard {
   }
 
   private async deny(i: Component) {
-    await i.reply({ content: "This music control is unavailable. Open /music dashboard again.",
+    await i.reply({ content: "This music control is unavailable. Open /music again or refresh your dashboard.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions });
   }
 
@@ -121,7 +137,7 @@ export class MusicDashboard {
     try {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       if (!this.canRun(i, panel, request.action)) {
-        await i.editReply({ content: "The host or playing track changed. Open /music dashboard again.", allowedMentions: mentions });
+        await i.editReply({ content: "The host or playing track changed. Open /music again or refresh your dashboard.", allowedMentions: mentions });
         return;
       }
       const expected = guarded(request.action) ? panel.guards[request.action] : undefined;
@@ -182,7 +198,17 @@ export class MusicDashboard {
     if (kind === "panel") {
       const panel = this.panels.get(i.user.id);
       if (!panel || panel.token !== token || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
-      if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
+      if (i.isButton() && action === "refresh" && !panel.busy) {
+        panel.busy = true;
+        try {
+          const guards = this.guards(i), frame = this.frame(i, panel.token);
+          await i.update(frame);
+          if (this.panels.get(panel.actor) === panel) panel.guards = guards;
+        } finally { panel.busy = false; }
+      } else if (i.isButton() && action === "albums" && this.actions.browse && !panel.busy && this.canRun(i,panel,"search")) {
+        panel.busy = true;
+        try { await this.actions.browse(i); } finally { panel.busy = false; }
+      } else if (i.isButton() && (action === "play" || action === "search")) await this.showQuery(i, panel, action);
       else if (i.isButton() && (action === "queue" || action === "skip" || action === "stop" || action === "resume")) await this.run(i, panel, { action });
       else if (i.isUserSelectMenu() && action === "transfer-host" && i.values.length === 1 && /^\d{17,20}$/.test(i.values[0]!)) {
         await this.run(i, panel, { action, target: i.values[0]! });

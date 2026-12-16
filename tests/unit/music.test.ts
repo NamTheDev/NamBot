@@ -69,8 +69,8 @@ describe("Jellyfin music", () => {
     await expect(new MusicLibrary(undefined).search("hello")).rejects.toThrow("music_not_configured");
     await expect(scanMusic(".")).rejects.toThrow("invalid_music_directory");
   });
-  test("exposes the intended subcommands and a harmless empty playback state", () => {
-    expect(musicCommand.toJSON().options?.map(o => o.name)).toEqual(["search", "play", "resume", "queue", "skip", "stop", "transfer-host", "dashboard"]);
+  test("exposes one dashboard command and a harmless empty playback state", () => {
+    expect(musicCommand.toJSON().options??[]).toEqual([]);
     const voice = new MusicVoice(root);
     expect(voice.snapshot()).toEqual({ current: undefined, queue: [] });
     expect(voice.skip()).toBe(false);
@@ -264,12 +264,8 @@ test("playback can speak without listening, and retired speech subcommands fail 
   }
 });
 
-test("slash search has no query option, while slash play keeps autocomplete",()=>{
-  const options=musicCommand.toJSON().options??[];
-  const byName=(name:string)=>options.find(option=>option.name===name);
-  expect(byName("search")).toMatchObject({type:ApplicationCommandOptionType.Subcommand});
-  expect((byName("search") as {options?:unknown[]}).options??[]).toEqual([]);
-  expect(byName("play")).toMatchObject({options:[{name:"query",autocomplete:true}]});
+test("music registers no slash subcommands",()=>{
+  expect(musicCommand.toJSON().options??[]).toEqual([]);
 });
 
 test("Add to queue starts idle playback only in permitted voice and never moves an active session",async()=>{
