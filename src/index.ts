@@ -1,6 +1,5 @@
-import { archiveCommands, archiveInteraction } from "./archive-command";
-import { archiveMembers, archiveCommandAllowed } from "./archive-core";
-import { isFormerOwnerCommand, isOwnerControl, privateReply, staleGlobalCommands } from "./owner-commands";
+import { guildMembers, guildCommandAllowed } from "./auth";
+import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
 import { fileURLToPath } from "node:url";
@@ -18,7 +17,7 @@ import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIn
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
-const members=archiveMembers(owner,Bun.env.ARCHIVE_MEMBER_IDS);
+const members=guildMembers(owner,Bun.env.GUILD_MEMBER_IDS);
 const musicScope={owner,guild};
 const musicRoot = Bun.env.JELLYFIN_MUSIC_DIR;
 const musicStore = musicRoot ? new MusicQueueStore(
@@ -98,24 +97,18 @@ client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
     // This application is guild-only. Remove previous global registrations we own.
-    for (const [, command] of await app.commands.fetch()) {
-      if (staleGlobalCommands.has(command.name) || retiredCommands.has(command.name) ||
-          commands.some(x=>x.name===command.name) || archiveCommands.some(x=>x.name===command.name))
-        await command.delete();
-    }
+    for (const [, command] of await app.commands.fetch()) await command.delete();
     const target = await c.guilds.fetch(guild);
     for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
     for (const command of commands) await target.commands.create(command.toJSON());
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
     for (const [, command] of await target.commands.fetch()) {
-      if (command.type!==ApplicationCommandType.ChatInput) continue;
-      if (isFormerOwnerCommand(command.name) || retiredCommands.has(command.name)) {
+      if (command.type!==ApplicationCommandType.ChatInput || !["help","music"].includes(command.name)) {
         await command.delete();
         log("info","retired_guild_command_removed",{command:command.name});
       }
     }
-    for (const cmd of archiveCommands) await target.commands.create(cmd.toJSON());
     void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope:"guild"});
@@ -126,12 +119,6 @@ const privateGuildHelp = "\n**/music** — Play local Jellyfin tracks in the con
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
-  try { if(await archiveInteraction(i,members,guild))return; }
-  catch {
-    log("warn","archive_request_failed");
-    if(i.isRepliable()&&i.deferred)await i.editReply("Archive operation could not be verified. Check the original channel before retrying.").catch(()=>{});
-    return;
-  }
   if(i.isAutocomplete()){
     if(i.commandName!=="music")return;
     let choices:{name:string;value:string}[]=[];
@@ -195,7 +182,7 @@ client.on(Events.InteractionCreate, async i=>{
     // Capture even an absent track/session before Discord's defer can yield.
     musicGuard=music.captureGuard(action);
   } else {
-    if(!archiveCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||i.commandGuildId!==guild){
+    if(!guildCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||i.commandGuildId!==guild){
       log("warn","authorization_denied");
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
@@ -216,8 +203,7 @@ client.on(Events.InteractionCreate, async i=>{
       log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
       return;
     }
-    const result = help+(i.guildId===guild ? privateGuildHelp : "")+
-      (i.guildId===guild && members.includes(i.user.id) ? "\n**/backup** — Save attachments and URLs by link, or use Apps → Back up post. Use forget:true to erase it.\n**/restore** — Preview a missing post by its original link, then confirm." : "");
+    const result = help+privateGuildHelp;
     await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {

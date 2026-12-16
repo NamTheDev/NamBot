@@ -14,7 +14,7 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register help globally (including User Install when enabled) and music in the configured guild.
+Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register help and music only in the configured guild. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for help (including the owner).
 
 ## Commands
 
@@ -22,18 +22,6 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 - `/music`: private music controls in the configured guild.
 
 Server administration is performed outside Discord. Retired commands and stale controls are rejected. Music playback notices appear only in the active voice channel's chat. Only authorized callers can use commands; Administrator is not a bypass.
-
-## Selected post backups
-
-Only members in the private archive allowlist can save attachments and URLs from their own posts in the configured guild with `/backup link` or **Apps → Back up post**. The latter works when Discord withholds message text from ordinary fetches. Keep the original link. Use `/restore link` and confirm within 90 seconds to repost a missing message in its original channel. Reposts have new IDs, suppress mentions and are visible to current channel members.
-
-This version saves one explicitly selected post at a time. It does not crawl history or schedule automatic captures. It skips bots, webhooks, DMs, other guilds, the excluded chat and its threads. Only URLs and Discord attachments (8 MiB total per post) are retained. Embed media references are retained as URLs; ordinary message text and embed descriptions are not stored. Edits require a new save. A missing attachment on a still-present post does not trigger reposting. Restores use the latest saved version and require Discord error 10008. An interrupted send remains locked against duplicate retries.
-
-### Storage and deletion
-
-Each allowlisted member requests storage by selecting their own post. Other members cannot recover or erase those records. The dedicated local worker encrypts URLs, attachment bytes, recovery identifiers and revisions for recovery. It stores keyed lookup hashes and a delivery ledger. No third-party analytics receive archive data. Use `/backup link forget:true` to erase the saved post and its revisions. This does not erase copies already reposted on Discord. Contact the bot operator for corrections or deletion if a channel or account becomes unavailable.
-
-Install the worker separately before deploying the command adapter. Adjust the host paths and service group in [the unit template](deploy/nambot-archive.service). Provide ARCHIVE_OWNER and ARCHIVE_GUILD through a root-only environment file. Set ARCHIVE_MEMBER_IDS to the same comma-separated Discord ID allowlist in the worker configuration and the bot private .env (must include the owner). All commands are registered only in the configured guild; no User Install commands are registered. The service creates a random key on first start in its private data directory. Preserve the key with the database. Losing it makes the archive unreadable. The bot communicates over a local Unix socket. Protect the service and bot accounts as trusted principals. Run `bun run check` and `bun run test` before deployment.
 
 ## Presence
 
