@@ -1,4 +1,5 @@
 import { archiveCommands, archiveInteraction } from "./archive-command";
+import { archiveMembers, archiveCommandAllowed } from "./archive-core";
 import { isFormerOwnerCommand, isOwnerControl, privateReply, staleGlobalCommands } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
@@ -11,13 +12,13 @@ import { MusicDashboard } from "./music-dashboard";
 import { MusicAlbumSearch } from "./music-album-search";
 import { deliverMusicReply, musicPayload } from "./music-reply";
 import { Cooldowns } from "./cooldown";
-import { authorized } from "./auth";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
+import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
+const members=archiveMembers(owner,Bun.env.ARCHIVE_MEMBER_IDS);
 const musicScope={owner,guild};
 const musicRoot = Bun.env.JELLYFIN_MUSIC_DIR;
 const musicStore = musicRoot ? new MusicQueueStore(
@@ -96,26 +97,15 @@ presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
-    // Attempt global dual-context registration. If User Install is not enabled, retain guild support.
-    let global = false;
-    try {
-      for (const command of commands) await app.commands.create(command.setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall).setContexts(InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel).toJSON());
-      global = true;
-    } catch { log("warn", "global_registration_failed"); }
-    // Clean only commands this deployment owns. The runtime rejects stale sensitive global calls.
-    try {
-      for (const [, command] of await app.commands.fetch()) if (staleGlobalCommands.has(command.name) || retiredCommands.has(command.name)) await command.delete();
-    } catch { log("warn","stale_global_cleanup_failed"); }
-    const target = await c.guilds.fetch(guild);
-    if (global) {
-      for (const command of await target.commands.fetch()) if (command[1].name === "ephemeral" || commands.some(x=>x.name===command[1].name)) await command[1].delete();
-    } else {
-      for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
-      for (const command of commands) {
-        const {integration_types, contexts, ...local} = command.toJSON();
-        await target.commands.create(local);
-      }
+    // This application is guild-only. Remove previous global registrations we own.
+    for (const [, command] of await app.commands.fetch()) {
+      if (staleGlobalCommands.has(command.name) || retiredCommands.has(command.name) ||
+          commands.some(x=>x.name===command.name) || archiveCommands.some(x=>x.name===command.name))
+        await command.delete();
     }
+    const target = await c.guilds.fetch(guild);
+    for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
+    for (const command of commands) await target.commands.create(command.toJSON());
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
     for (const [, command] of await target.commands.fetch()) {
@@ -128,7 +118,7 @@ client.once(Events.ClientReady, async c=>{
     for (const cmd of archiveCommands) await target.commands.create(cmd.toJSON());
     void checkStartupNotice();
     rotatePresence();
-    log("info", "ready", {scope: global ? "global" : "guild"});
+    log("info", "ready", {scope:"guild"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide. Replies are private.";
@@ -136,7 +126,7 @@ const privateGuildHelp = "\n**/music** — Play local Jellyfin tracks in the con
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
-  try { if(await archiveInteraction(i,owner,guild))return; }
+  try { if(await archiveInteraction(i,members,guild))return; }
   catch {
     log("warn","archive_request_failed");
     if(i.isRepliable()&&i.deferred)await i.editReply("Archive operation could not be verified. Check the original channel before retrying.").catch(()=>{});
@@ -205,8 +195,7 @@ client.on(Events.InteractionCreate, async i=>{
     // Capture even an absent track/session before Discord's defer can yield.
     musicGuard=music.captureGuard(action);
   } else {
-    const personal=i.authorizingIntegrationOwners[ApplicationIntegrationType.UserInstall];
-    if(!authorized(i.user.id,i.guildId,personal,owner,guild)){
+    if(!archiveCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||i.commandGuildId!==guild){
       log("warn","authorization_denied");
       await i.reply(privateReply("Not authorized.")).catch(()=>{});
       return;
@@ -228,7 +217,7 @@ client.on(Events.InteractionCreate, async i=>{
       return;
     }
     const result = help+(i.guildId===guild ? privateGuildHelp : "")+
-      (i.guildId===guild && i.user.id===owner ? "\n**/backup** — Save your post by link, or use Apps → Back up post. Use forget:true to erase it.\n**/restore** — Preview a missing post by its original link, then confirm." : "");
+      (i.guildId===guild && members.includes(i.user.id) ? "\n**/backup** — Save your post by link, or use Apps → Back up post. Use forget:true to erase it.\n**/restore** — Preview a missing post by its original link, then confirm." : "");
     await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {

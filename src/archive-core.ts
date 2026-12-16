@@ -13,8 +13,14 @@ export function archiveAllowed(record:ArchiveRecord, guild:string) {
   return record.guildId===guild && record.channelId!==EXCLUDED_CHANNEL &&
     record.parentId!==EXCLUDED_CHANNEL && !record.bot && !record.webhook;
 }
-export function archiveCommandAllowed(actor:string,owner:string,guild:string|null,target:string,installation:string|undefined) {
-  return actor===owner && guild===target && installation===target;
+export function archiveMembers(owner:string, configured?:string):readonly string[] {
+  const members=configured===undefined?[owner]:configured.split(",").map(id=>id.trim());
+  if(!members.includes(owner)||members.some(id=>!/^\d{17,20}$/.test(id))||new Set(members).size!==members.length)
+    throw Error("Invalid archive member allowlist");
+  return members;
+}
+export function archiveCommandAllowed(actor:string,members:readonly string[],guild:string|null,target:string,installation:string|undefined) {
+  return members.includes(actor) && guild===target && installation===target;
 }
 export type RestoreState = "intact"|"missing"|"uncertain"|"restored";
 export function restoreCandidates<T extends {state:RestoreState}>(items:readonly T[]) {

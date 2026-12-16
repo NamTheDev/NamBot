@@ -1,12 +1,12 @@
-import { ArchiveStore, archiveAllowed, type ArchiveRecord } from "./archive-core";
+import { ArchiveStore, archiveAllowed, archiveMembers, type ArchiveRecord } from "./archive-core";
 import { chmodSync, existsSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 
 export const maxBytes = 8*1024*1024;
 export const enoughSpace = (available:number) => available >= 2*1024**3 + maxBytes*6;
-export function handle(store:ArchiveStore, body:any, guild:string, owner:string, free:number) {
-  const {action, id, channel}=body;
-  if(!/^\d{17,20}$/.test(id)||!/^\d{17,20}$/.test(channel)||body.guild!==guild||body.owner!==owner) throw Error();
+export function handle(store:ArchiveStore, body:any, guild:string, members:readonly string[], free:number) {
+  const {action, id, channel, owner}=body;
+  if(!/^\d{17,20}$/.test(id)||!/^\d{17,20}$/.test(channel)||body.guild!==guild||!members.includes(owner)) throw Error();
   if(action==="save"){
     const r:ArchiveRecord=body.record;
     if(!archiveAllowed(r,guild)||r.authorId!==owner||r.channelId!==channel||r.messageId!==id)throw Error();
@@ -33,6 +33,7 @@ if(import.meta.main){
   process.umask(0o077);
   const guild=Bun.env.ARCHIVE_GUILD!,owner=Bun.env.ARCHIVE_OWNER!;
   if(![guild,owner].every(v=>/^\d{17,20}$/.test(v)))throw Error("Missing scope");
+  const members=archiveMembers(owner,Bun.env.ARCHIVE_MEMBER_IDS);
   if(!existsSync("archive.key")&&!existsSync("archive.sqlite"))
     writeFileSync("archive.key",randomBytes(32),{flag:"wx",mode:0o600});
   const db=new ArchiveStore("archive.sqlite",readFileSync("archive.key"),guild);
@@ -41,7 +42,7 @@ if(import.meta.main){
     try{
       if(req.method!=="POST")return new Response(null,{status:405});
       const space=statfsSync(".");
-      return Response.json(handle(db,await req.json(),guild,owner,space.bavail*space.bsize));
+      return Response.json(handle(db,await req.json(),guild,members,space.bavail*space.bsize));
     }catch{return new Response(null,{status:400})}
   }});
   chmodSync(unix,0o660);

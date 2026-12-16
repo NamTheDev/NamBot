@@ -44,21 +44,22 @@ export function outgoing(author:string,content:string,files:{name:string;bytes:s
   }
   return {content:text,files:payload,allowedMentions:{parse:[] as never[]},flags:MessageFlags.SuppressEmbeds as const};
 }
-const previews=new Map<string,{link:string;revision:string;expires:number}>();
-export async function archiveInteraction(i:Interaction,owner:string,guild:string){
+const previews=new Map<string,{link:string;revision:string;expires:number;actor:string}>();
+export async function archiveInteraction(i:Interaction,members:readonly string[],guild:string){
   const button=i.isButton()&&i.customId.startsWith("recover:");
   if(!button&&!(i.isChatInputCommand()&&["backup","restore"].includes(i.commandName))&&
     !(i.isMessageContextMenuCommand()&&i.commandName==="Back up post"))return false;
   if(!i.isRepliable())return true;
-  if(!archiveCommandAllowed(i.user.id,owner,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||
+  if(!archiveCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||
     (!button&&i.isCommand()&&i.commandGuildId!==guild)){
     await i.reply({flags:MessageFlags.Ephemeral,content:"You don’t have permission to use this command."});return true;
   }
+  const owner=i.user.id;
   await i.deferReply({flags:MessageFlags.Ephemeral});
   const reply=async(content:string)=>{await i.editReply({content,allowedMentions:{parse:[]}});return true};
   const pending=i.isButton()?previews.get(i.customId):undefined;
+  if(button&&(!pending||pending.actor!==owner||pending.expires<Date.now()))return reply("Preview expired or not yours. Run /restore again.");
   if(i.isButton())previews.delete(i.customId);
-  if(button&&(!pending||pending.expires<Date.now()))return reply("Preview expired. Run /restore again.");
   const link=i.isChatInputCommand()?i.options.getString("link",true):i.isMessageContextMenuCommand()?i.targetMessage.url:pending!.link;
   const ref=parseLink(link,guild);
   if(!ref)return reply("Use an eligible original message link in Archive.");
@@ -99,7 +100,7 @@ export async function archiveInteraction(i:Interaction,owner:string,guild:string
     const v=await request("preview");
     if(v.missing)return reply("No matching backup.");
     const key="recover:"+randomBytes(16).toString("hex");
-    previews.set(key,{link,revision:v.revision,expires:Date.now()+90000});
+    previews.set(key,{link,revision:v.revision,expires:Date.now()+90000,actor:owner});
     setTimeout(()=>previews.delete(key),90000).unref();
     await i.editReply({content:"Restore one missing post and "+v.files+" file(s) in <#"+channel+">? This posts a new copy visible to current members. Expires in 90 seconds.",components:[{type:1,components:[{type:2,style:4,label:"Restore this post",custom_id:key}]}]});
     return true;

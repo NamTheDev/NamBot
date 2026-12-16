@@ -10,7 +10,7 @@ test("archive scope denies excluded channels, their threads, bots, webhooks, and
   for(const change of [{guildId:"other"},{channelId:EXCLUDED_CHANNEL},{parentId:EXCLUDED_CHANNEL},{bot:true},{webhook:true}])expect(archiveAllowed({...record,...change},"archive")).toBe(false);
 });
 test("commands require exact owner and Archive guild install",()=>{
-  for(const user of ["owner","guest"])for(const guild of ["archive","other",null])for(const install of ["archive","other",undefined])expect(archiveCommandAllowed(user,"owner",guild,"archive",install)).toBe(user==="owner"&&guild==="archive"&&install==="archive");
+  for(const user of ["owner","guest"])for(const guild of ["archive","other",null])for(const install of ["archive","other",undefined])expect(archiveCommandAllowed(user,["owner"],guild,"archive",install)).toBe(user==="owner"&&guild==="archive"&&install==="archive");
 });
 test("restore preview selects only confirmed missing records",()=>{
   const items=[{state:"intact"},{state:"missing"},{state:"uncertain"},{state:"restored"}] as const;
