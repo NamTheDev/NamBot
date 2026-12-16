@@ -217,7 +217,7 @@ client.on(Events.InteractionCreate, async i=>{
       return;
     }
     const result = help+(i.guildId===guild ? privateGuildHelp : "")+
-      (i.guildId===guild && members.includes(i.user.id) ? "\n**/backup** — Save your post by link, or use Apps → Back up post. Use forget:true to erase it.\n**/restore** — Preview a missing post by its original link, then confirm." : "");
+      (i.guildId===guild && members.includes(i.user.id) ? "\n**/backup** — Save attachments and URLs by link, or use Apps → Back up post. Use forget:true to erase it.\n**/restore** — Preview a missing post by its original link, then confirm." : "");
     await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {

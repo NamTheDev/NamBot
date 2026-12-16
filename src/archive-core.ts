@@ -5,9 +5,25 @@ import { dirname } from "node:path";
 
 export type ArchiveRecord = {
   guildId:string; channelId:string; parentId?:string; messageId:string;
-  authorId:string; bot:boolean; webhook:boolean; content:string;
+  authorId:string; bot:boolean; webhook:boolean; content?:string; urls?:string[];
   revision:string; files?: {name:string; bytes:string}[];
 };
+// Extract URL strings only; do not persist surrounding prose or embed descriptions.
+export function mediaUrls(text:string):string[] {
+  const urls=new Set<string>();
+  for(const match of text.matchAll(/https?:\/\/[^\s<>"\x60]+/gi)){
+    let raw=match[0].replace(/[.,!?;:]+$/,"");
+    while(raw.endsWith(")")&&(raw.match(/\)/g)?.length??0)>(raw.match(/\(/g)?.length??0))raw=raw.slice(0,-1);
+    try{const u=new URL(raw);if(["http:","https:"].includes(u.protocol)&&!u.username&&!u.password)urls.add(raw)}catch{}
+  }
+  return [...urls];
+}
+export function mediaRecord(r:ArchiveRecord):ArchiveRecord {
+  return {guildId:r.guildId,channelId:r.channelId,parentId:r.parentId,messageId:r.messageId,
+    authorId:r.authorId,bot:r.bot,webhook:r.webhook,revision:r.revision,
+    urls:[...new Set((r.urls??mediaUrls(r.content??"")).filter(url=>mediaUrls(url).includes(url)))],
+    files:(r.files??[]).map(f=>({name:f.name,bytes:f.bytes}))};
+}
 export const EXCLUDED_CHANNEL = "1538164159630282843";
 export function archiveAllowed(record:ArchiveRecord, guild:string) {
   return record.guildId===guild && record.channelId!==EXCLUDED_CHANNEL &&

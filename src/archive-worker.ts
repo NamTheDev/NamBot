@@ -1,4 +1,4 @@
-import { ArchiveStore, archiveAllowed, archiveMembers, type ArchiveRecord } from "./archive-core";
+import { ArchiveStore, archiveAllowed, archiveMembers, mediaRecord, type ArchiveRecord } from "./archive-core";
 import { chmodSync, existsSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 
@@ -11,17 +11,20 @@ export function handle(store:ArchiveStore, body:any, guild:string, members:reado
     const r:ArchiveRecord=body.record;
     if(!archiveAllowed(r,guild)||r.authorId!==owner||r.channelId!==channel||r.messageId!==id)throw Error();
     if(!enoughSpace(free))return {low:true};
-    return {saved:store.save(r)};
+    const media=mediaRecord(r);
+    if(!media.urls?.length&&!media.files?.length)return {saved:false};
+    return {saved:store.save(media)};
   }
   const r=store.latest(id);
   if(!r||r.channelId!==channel||r.authorId!==owner||!archiveAllowed(r,guild))return {missing:true};
+  const media=mediaRecord(r);
   switch(action){
     case "forget":store.forget(id);return {forgotten:true};
-    case "preview":return {files:r.files?.length??0,revision:r.revision};
+    case "preview":return {files:media.files?.length??0,urls:media.urls?.length??0,revision:r.revision,missing:!media.files?.length&&!media.urls?.length};
     case "reserve":
       if(!enoughSpace(free))return {low:true};
-      if(body.revision!==r.revision||!store.reserve(id))return {blocked:true};
-      return {record:r};
+      if((!media.files?.length&&!media.urls?.length)||body.revision!==r.revision||!store.reserve(id))return {blocked:true};
+      return {record:media};
     case "sent":
       if(!/^\d{17,20}$/.test(body.replacement))throw Error();
       store.delivered(id,body.replacement);return {sent:true};

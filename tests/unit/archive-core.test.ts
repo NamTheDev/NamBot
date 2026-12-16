@@ -24,7 +24,7 @@ test("encrypted snapshots retain versions, reject duplicate revisions, and preve
     expect(store.save({...record,revision:"2",content:"synthetic-edit"})).toBe(true);
     expect(store.versions("one").map(r=>r.revision)).toEqual(["1","2"]);
     expect(statSync(path).mode&0o777).toBe(0o600);
-    expect(readFileSync(path).includes(Buffer.from(record.content))).toBe(false);
+    expect(readFileSync(path).includes(Buffer.from(record.content!))).toBe(false);
     store.close();
     expect(()=>new ArchiveStore(path,randomBytes(32),"archive")).toThrow("archive_identity_mismatch");
     expect(()=>new ArchiveStore(path,key,"other")).toThrow("archive_identity_mismatch");

@@ -2,7 +2,7 @@ import {expect,test} from "bun:test";
 import {mkdtempSync,rmSync,readFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {randomBytes} from "node:crypto";
-import {ArchiveStore,EXCLUDED_CHANNEL,archiveMembers,archiveCommandAllowed} from "../../src/archive-core";
+import {ArchiveStore,EXCLUDED_CHANNEL,archiveMembers,archiveCommandAllowed,mediaRecord,mediaUrls} from "../../src/archive-core";
 import {handle} from "../../src/archive-worker";
 import {archiveCommands,parseLink,missing,outgoing,archiveInteraction} from "../../src/archive-command";
 
@@ -30,7 +30,7 @@ test("deny unapproved users without fetching a channel",async()=>{
 test("reject bad scope, disk reserve, encrypt files, guard concurrent sends and erase",()=>{
  const dir=mkdtempSync(tmpdir()+"/archive-test-"),path=dir+"/db",key=randomBytes(32);
  let store=new ArchiveStore(path,key,guild);
- const record={authorId:owner,channelId:channel,guildId:guild,messageId:id,revision:"v1",content:"sample",files:[{name:"fixture",bytes:"c3ludGhldGlj"}],bot:false,webhook:false};
+ const record={authorId:owner,channelId:channel,guildId:guild,messageId:id,revision:"v1",content:"private sentence https://example.org/file",files:[{name:"fixture",bytes:"c3ludGhldGlj"}],bot:false,webhook:false};
  const run=(action:string,extra:object={},free=4*1024**3)=>handle(store,{action,id,channel,guild,owner,record,revision:"v1",...extra},guild,[owner,channel],free);
  try{
   expect(run("save",{},1)).toEqual({low:true});
@@ -40,9 +40,11 @@ test("reject bad scope, disk reserve, encrypt files, guard concurrent sends and 
   expect(run("forget",{owner:channel})).toEqual({missing:true});
   expect(()=>run("save",{owner:"999999999999999999"})).toThrow();
   expect(readFileSync(path).includes(Buffer.from("c3ludGhldGlj"))).toBe(false);
-  expect(run("preview")).toEqual({files:1,revision:"v1"});
+  expect(run("preview")).toEqual({files:1,urls:1,revision:"v1",missing:false});
   expect(run("reserve",{revision:"old"})).toEqual({blocked:true});
-  expect(run("reserve")).toEqual({record});
+  expect(run("reserve")).toEqual({record:mediaRecord(record)});
+  expect(store.latest(id)?.content).toBeUndefined();
+  expect(store.latest(id)?.urls).toEqual(["https://example.org/file"]);
   store.close();store=new ArchiveStore(path,key,guild);
   expect(run("reserve")).toEqual({blocked:true});
   expect(run("sent",{replacement:owner})).toEqual({sent:true});
@@ -60,4 +62,12 @@ test("guild-only whitelist supports two members, not outsiders or personal insta
  }
  expect(()=>archiveMembers(owner,channel)).toThrow();
  expect(()=>archiveMembers(owner,owner+",invalid")).toThrow();
+});
+
+test("only attachments and URLs survive archive projection",()=>{
+ const urls=mediaUrls("Private text (https://example.org/a) and <https://example.org/b?q=1> https://example.org/a");
+ expect(urls).toEqual(["https://example.org/a","https://example.org/b?q=1"]);
+ expect(mediaUrls("ordinary prose and ftp://example.org")).toEqual([]);
+ const r=mediaRecord({guildId:guild,authorId:owner,channelId:channel,messageId:id,bot:false,webhook:false,content:"sensitive words https://example.org",revision:"1"});
+ expect(r.content).toBeUndefined();expect(r.urls).toEqual(["https://example.org"]);
 });

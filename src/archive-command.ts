@@ -1,13 +1,13 @@
 import { ApplicationCommandType, ApplicationIntegrationType, ChannelType, ContextMenuCommandBuilder, MessageFlags, PermissionFlagsBits as P, SlashCommandBuilder, type Interaction, type Message } from "discord.js";
 import { createHash,randomBytes } from "node:crypto";
-import { EXCLUDED_CHANNEL,archiveCommandAllowed } from "./archive-core";
+import { EXCLUDED_CHANNEL,archiveCommandAllowed,mediaUrls } from "./archive-core";
 import { maxBytes } from "./archive-worker";
 
 export const archiveCommands=[
-  new SlashCommandBuilder().setName("backup").setDescription("Save a selected post of yours, or erase its backup")
+  new SlashCommandBuilder().setName("backup").setDescription("Save attachments and URLs from your selected post, or erase its backup")
     .addStringOption(o=>o.setName("link").setDescription("Your original Discord message link").setRequired(true))
     .addBooleanOption(o=>o.setName("forget").setDescription("Erase every saved version of this post")),
-  new SlashCommandBuilder().setName("restore").setDescription("Privately preview recovery of your missing post")
+  new SlashCommandBuilder().setName("restore").setDescription("Privately preview recovery of missing attachments and URLs")
     .addStringOption(o=>o.setName("link").setDescription("Original Discord message link").setRequired(true)),
   new ContextMenuCommandBuilder().setName("Back up post").setType(ApplicationCommandType.Message)
 ];
@@ -87,11 +87,12 @@ export async function archiveInteraction(i:Interaction,members:readonly string[]
     const m=i.isMessageContextMenuCommand()?i.targetMessage:await get();
     if(m.author.id!==owner||m.author.bot||m.webhookId||m.channelId!==channel||m.guildId!==guild||m.id!==id)
       return reply("Only your own human-authored posts can be saved.");
-    if(!m.content&&!m.attachments.size)return reply("No readable text or files. Try Apps → Back up post on the original.");
+    const urls=[...new Set([...mediaUrls(m.content),...m.embeds.flatMap(e=>[e.url,e.image?.url,e.thumbnail?.url,e.video?.url].filter((u):u is string=>typeof u==="string").flatMap(mediaUrls))])];
+    if(!urls.length&&!m.attachments.size)return reply("No attachments or URLs to save. Ordinary message text is not backed up.");
     if(m.attachments.reduce((n,a)=>n+a.size,0)>maxBytes)return reply("Files exceed the 8 MiB per-post limit. Nothing saved.");
     const files=await filesOf(m);
-    const revision=createHash("sha256").update(JSON.stringify([m.editedTimestamp,m.content,files])).digest("hex");
-    const result=await request("save",{record:{guildId:guild,authorId:owner,channelId:channel,parentId:ch.parentId??undefined,messageId:id,bot:false,webhook:false,content:m.content,files,revision}});
+    const revision=createHash("sha256").update(JSON.stringify([urls,files])).digest("hex");
+    const result=await request("save",{record:{guildId:guild,authorId:owner,channelId:channel,parentId:ch.parentId??undefined,messageId:id,bot:false,webhook:false,urls,files,revision}});
     return reply(result.low?"Storage reserve reached. Nothing saved.":(result.saved?"Encrypted backup saved.":"Version already saved.")+" Keep this link for /restore or /backup forget:true\n<"+link+">");
   }
   if(!await missing(get))return reply("Original present or its absence cannot be verified. Nothing posted.");
@@ -102,12 +103,12 @@ export async function archiveInteraction(i:Interaction,members:readonly string[]
     const key="recover:"+randomBytes(16).toString("hex");
     previews.set(key,{link,revision:v.revision,expires:Date.now()+90000,actor:owner});
     setTimeout(()=>previews.delete(key),90000).unref();
-    await i.editReply({content:"Restore one missing post and "+v.files+" file(s) in <#"+channel+">? This posts a new copy visible to current members. Expires in 90 seconds.",components:[{type:1,components:[{type:2,style:4,label:"Restore this post",custom_id:key}]}]});
+    await i.editReply({content:"Restore media from one missing post: "+v.files+" file(s), "+v.urls+" URL(s) in <#"+channel+">? This posts a new copy visible to current members. Expires in 90 seconds.",components:[{type:1,components:[{type:2,style:4,label:"Restore this post",custom_id:key}]}]});
     return true;
   }
   const result=await request("reserve",{revision:pending.revision});
   if(!result.record)return reply("Unavailable, changed, low on disk space or already attempted. Nothing posted.");
-  const sent=await ch.send(outgoing(owner,result.record.content,result.record.files??[]));
+  const sent=await ch.send(outgoing(owner,(result.record.urls??[]).join("\n"),result.record.files??[]));
   await request("sent",{replacement:sent.id});
   return reply("Restored once. <"+sent.url+">");
 }
