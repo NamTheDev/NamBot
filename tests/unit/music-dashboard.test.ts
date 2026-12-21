@@ -4,7 +4,7 @@ import type { ChatInputCommandInteraction } from "discord.js";
 import { MusicDashboard, type MusicDashboardActions, type MusicDashboardRequest } from "../../src/music-dashboard";
 
 type TestKind = "slash" | "button" | "modal" | "string" | "user";
-type TestReply = { content: string; flags?: number; components?: readonly { toJSON(): unknown }[] };
+type TestReply = { content: string; flags?: number | string[]; components?: readonly { toJSON(): unknown }[] };
 type TestEvent = { kind: string; payload?: TestReply; modal?: { custom_id: string; components?: unknown[] } };
 const ACTOR = "100000000000000001", TARGET = "100000000000000002";
 const TRACK = "1827364aac12";
