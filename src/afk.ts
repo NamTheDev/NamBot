@@ -92,7 +92,7 @@ export class Afk {
       .setDescription("**Recent mentions** (newest first)\n" + lines)
       .setFooter({text: "Mentions remain for 7 days (up to 15 per server). Messaging clears AFK automatically."})],
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(AFK_BUTTON_PREFIX + user + ":" + (active ? "on" : "off")).setLabel(active ? "End AFK" : "Start AFK")
+      new ButtonBuilder().setCustomId(AFK_BUTTON_PREFIX + user + ":" + (active ? "on" : "off")).setLabel(active ? "End" : "Start")
         .setStyle(active ? ButtonStyle.Secondary : ButtonStyle.Primary))],
     allowedMentions: silent};
   }

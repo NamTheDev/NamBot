@@ -85,7 +85,7 @@ test("slash AFK opens a private dashboard; only its owner can use its single tog
     expect(open.events[0]?.kind).toBe("reply");
     expect(open.events[0]?.payload.flags).toBe(MessageFlags.Ephemeral);
     expect(open.events[0]?.payload.components).toHaveLength(1);
-    expect(label(open.events[0]?.payload)).toBe("Start AFK");
+    expect(label(open.events[0]?.payload)).toBe("Start");
     expect(s.active("a",user)).toBe(false);
     const intruder=interaction("button",other);await afk.handleButton(intruder.i);
     expect(intruder.events[0]?.kind).toBe("reply");
@@ -93,15 +93,15 @@ test("slash AFK opens a private dashboard; only its owner can use its single tog
     expect(s.active("a",user)).toBe(false);
     const on=interaction("button");await afk.handleButton(on.i);
     expect(on.events[0]?.kind).toBe("update");
-    expect(label(on.events[0]?.payload)).toBe("End AFK");
+    expect(label(on.events[0]?.payload)).toBe("End");
     expect(s.active("a",user)).toBe(true);
     const off=interaction("button",user,"a","a","on");await afk.handleButton(off.i);
-    expect(label(off.events[0]?.payload)).toBe("Start AFK");
+    expect(label(off.events[0]?.payload)).toBe("Start");
     expect(s.active("a",user)).toBe(false);
     // Clicking a stale panel must refresh it rather than accidentally re-enable AFK.
     const stale=interaction("button",user,"a","a","on");await afk.handleButton(stale.i);
     expect(stale.events[0]?.kind).toBe("update");
-    expect(label(stale.events[0]?.payload)).toBe("Start AFK");
+    expect(label(stale.events[0]?.payload)).toBe("Start");
     expect(s.active("a",user)).toBe(false);
   }finally{s.close();}
 });
