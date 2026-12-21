@@ -1,4 +1,4 @@
-import { guildMembers, guildCommandAllowed } from "./auth";
+import { guildMembers, publicHelpAllowed } from "./auth";
 import { Autoresponse, Rules, PREFIX } from "./autoresponse";
 import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
@@ -15,7 +15,7 @@ if (!token) { log("error", "configuration_invalid"); throw new Error("Configure 
 const members=guildMembers(owner,Bun.env.GUILD_MEMBER_IDS);
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const retiredCommands = new Set(["owner","status","voice-suggestions"]);
-const commands = [new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")];
+
 let activity: string = nextActivity();
 // Check the application's privileged intent flags before requesting message content.
 const messageContentEnabled = await (async()=>{
@@ -69,33 +69,34 @@ presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
-    // Music and autoresponse are global guild-install commands.
+    // Music, help and autoresponse are global guild-install commands.
     for (const [, command] of await app.commands.fetch()) {
-      if(!["music","autoresponse"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
+      if(!["music","autoresponse","help"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
     }
     await app.commands.create(new SlashCommandBuilder().setName("music")
       .setDescription("Open your public music dashboard")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     await app.commands.create(new SlashCommandBuilder().setName("autoresponse").setDescription("Manage this server’s autoresponses")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
+    await app.commands.create(new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")
+      .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     const target = await c.guilds.fetch(guild);
     for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
-    for (const command of commands) await target.commands.create(command.toJSON());
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
     catch { log("warn", "music_registration_failed"); }
     for (const [, command] of await target.commands.fetch()) {
-      if (command.type!==ApplicationCommandType.ChatInput || !["help","music"].includes(command.name)) {
+      if (command.type!==ApplicationCommandType.ChatInput || command.name!=="music") {
         await command.delete();
         log("info","retired_guild_command_removed",{command:command.name});
       }
     }
     void checkStartupNotice();
     rotatePresence();
-    log("info", "ready", {scope:"guild music and autoresponse; archive help; message content "+(messageContentEnabled?"enabled":"disabled")});
+    log("info", "ready", {scope:"guild music, autoresponse and help; message content "+(messageContentEnabled?"enabled":"disabled")});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide in the channel.";
-const guildHelp = "\n**/music** — Open the public dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses.";
+const guildHelp = "\n**/music** — Open the public dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));});
@@ -133,7 +134,7 @@ client.on(Events.InteractionCreate, async i=>{
     return;
   }
   if (!i.isChatInputCommand() || i.commandName!=="help") return;
-  if(!guildCommandAllowed(i.user.id,members,i.guildId,guild,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall])||i.commandGuildId!==guild){
+  if(!publicHelpAllowed(i.guildId,i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall],i.commandGuildId,i.context===InteractionContextType.Guild,i.user.bot)){
     log("warn","authorization_denied");
     await i.reply(privateReply("Not authorized.")).catch(()=>{});
     return;

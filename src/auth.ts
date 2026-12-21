@@ -12,3 +12,8 @@ export function guildMembers(owner:string, configured?:string):readonly string[]
 export function guildCommandAllowed(actor:string,members:readonly string[],guild:string|null,target:string,installation:string|undefined) {
   return members.includes(actor) && guild===target && installation===target;
 }
+
+// Help is a public guide, never an owner/admin command. Require a real guild install and global command context.
+export function publicHelpAllowed(guild:string|null,installation:string|undefined,commandGuildId:string|null,guildContext:boolean,bot:boolean) {
+  return !!guild && guild===installation && commandGuildId===null && guildContext && !bot;
+}
