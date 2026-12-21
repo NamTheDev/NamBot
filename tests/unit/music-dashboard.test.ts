@@ -46,13 +46,14 @@ const resultId = (payload: TestReply | undefined) => {
 };
 
 function setup() {
-  let browseCount=0, stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0;
+  let browseCount=0, lastfmCount=0, stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0;
   const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
   const reasons: MusicDashboardActions = {
     mayOpen: () => allows,
     may: (_i, action) => allows && (!onlyTransfer || action === "transfer-host") && (action !== "play" || canPlay),
     guard: () => stamp,
     browse: async () => { browseCount++; },
+    lastfm: async () => { lastfmCount++; },
     find: (_i, query) => { findCount++; expect(query).toBe("artist album"); return [{ name: "Example Track — Example Album", value: TRACK }]; },
     run: (_i, request, guard) => { calls.push({ request, guard }); return { content: "Done", visible: true }; },
   };
@@ -66,7 +67,7 @@ function setup() {
     expect(await ui.handle(event.interaction as unknown as Parameters<typeof ui.handle>[0])).toBe(true);
     return event.seen;
   };
-  return { open, hit, calls, browses:()=>browseCount, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
+  return { open, hit, calls, browses:()=>browseCount,lastfm:()=>lastfmCount, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
     deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, transferOnly: () => { onlyTransfer = true; } };
 }
 
@@ -74,7 +75,7 @@ test("panel is public, includes all requested controls, and binds the original a
   const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
   expect(payload?.flags).toBeUndefined();
   expect(payload?.components).toHaveLength(3);
-  for (const name of ["play", "search", "queue", "skip", "stop", "resume", "albums", "refresh", "transfer-host"])
+  for (const name of ["play", "search", "queue", "skip", "stop", "resume", "albums", "refresh", "transfer-host", "lastfm"])
     expect(panelId(payload,name)).toEndWith(":" + name);
   const customId = panelId(payload, "queue");
   for (const extra of [{actor:TARGET},{guild:"other-guild"},{channel:"other-chat"},{source:"other-message"}]) {
@@ -196,4 +197,12 @@ test("Refresh re-arms stale playback controls without another slash command",asy
  expect(refreshed[0]?.kind).toBe("update");
  await f.hit(mock({kind:"button",customId:stop}));
  expect(f.calls).toEqual([{request:{action:"stop"},guard:f.stamp()}]);
+});
+
+test("Last.fm configuration inherits the original dashboard requester guard",async()=>{
+ const f=setup(), view=await f.open(),customId=panelId(view.seen[0]?.payload,"lastfm");
+ await f.hit(mock({kind:"button",customId,actor:TARGET}));
+ expect(f.lastfm()).toBe(0);
+ await f.hit(mock({kind:"button",customId}));
+ expect(f.lastfm()).toBe(1);
 });

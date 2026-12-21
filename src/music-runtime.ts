@@ -4,6 +4,7 @@ import { MusicDashboard } from "./music-dashboard";
 import { YouTubeMusicLibrary } from "./music-youtube";
 import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
 import { musicPayload } from "./music-reply";
+import type { LastFm } from "./lastfm";
 
 type GuildMusic = { dashboard:MusicDashboard; youtube:MusicCommands };
 const MAX_STREAMS=4;
@@ -13,7 +14,7 @@ const MAX_STREAMS=4;
 export class MusicRuntime {
   private readonly guilds=new Map<string,GuildMusic>();
   private readonly youtube=new YouTubeMusicLibrary();
-  constructor(private readonly client:Client,private readonly owner:string){}
+  constructor(private readonly client:Client,private readonly owner:string,private readonly lastfm?:LastFm){}
   private capacity(){
     let active=0;
     for(const value of this.guilds.values())if(value.youtube.voice.channelId)active++;
@@ -26,9 +27,18 @@ export class MusicRuntime {
     const youtube:MusicCommands=new MusicCommands(undefined,undefined,{source:"youtube",youtube:this.youtube,
       blocked:()=>!youtube.voice.channelId&&!this.capacity()});
     const resolve=resolveVoiceChat(this.client,guild,musicPayload);
-    youtube.voice.onTrackPlaying=async(track,chat)=>{await postNowPlaying(chat,resolve,()=>youtube.playingNotice(track));};
+    youtube.voice.onTrackPlaying=async(track,chat)=>{
+      try{this.lastfm?.begin(track,chat,()=>youtube.voice.playbackMs(),()=>{
+        const ids=new Set<string>();
+        const g=this.client.guilds.cache.get(guild);
+        if(g)for(const v of g.voiceStates.cache.values())if(v.channelId===chat.channel&&v.deaf===false&&v.member&&!v.member.user.bot)ids.add(v.id);
+        return ids;
+      });}catch{ /* Scrobbling must never interrupt playback. */ }
+      await postNowPlaying(chat,resolve,()=>youtube.playingNotice(track));
+    };
     const dashboard=new MusicDashboard(guild,{
       sourceLabel:"YouTube Music",
+      lastfm:this.lastfm?i=>this.lastfm!.show(i):undefined,
       mayOpen:i=>youtube.may(i,scope,"dashboard"),may:(i,action)=>youtube.may(i,scope,action),
       guard:(_i,action)=>youtube.guard(action),
       status:()=>{
@@ -43,10 +53,12 @@ export class MusicRuntime {
     this.guilds.set(guild,context);
     return context;
   }
-  voiceStateChanged(guild:string,user:string,channel:string|null,bot:string|undefined){
+  voiceStateChanged(guild:string,user:string,channel:string|null,bot:string|undefined,deaf:boolean|null=null){
+    this.lastfm?.voiceChanged(guild,user,channel,deaf);
     this.guilds.get(guild)?.youtube.voice.voiceStateChanged(guild,user,channel,bot);
   }
   removeGuild(guild:string){
+    this.lastfm?.guildRemoved(guild);
     const context=this.guilds.get(guild);
     if(!context)return;
     context.youtube.voice.shutdown();this.guilds.delete(guild);
