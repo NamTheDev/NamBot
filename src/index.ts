@@ -1,5 +1,6 @@
 import { guildMembers, publicHelpAllowed } from "./auth";
 import { Autoresponse, Rules, PREFIX } from "./autoresponse";
+import { Afk, AfkStore, afkCommand, afkReply } from "./afk";
 import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
@@ -29,7 +30,9 @@ const messageContentEnabled = await (async()=>{
 })();
 const rules=new Rules();
 const autoresponse=new Autoresponse(rules,members,messageContentEnabled);
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates,...(messageContentEnabled?[GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent]:[])],
+let afkStore:AfkStore|undefined, afk:Afk|undefined;
+try{afkStore=new AfkStore();afk=new Afk(afkStore);}catch{log("warn","afk_unavailable");}
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates,GatewayIntentBits.GuildMessages,...(messageContentEnabled?[GatewayIntentBits.MessageContent]:[])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
 let lastfm:LastFm|undefined;
@@ -72,9 +75,9 @@ presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
-    // Music, help and autoresponse are global guild-install commands.
+    // Music, help, autoresponse and AFK are global guild-install commands.
     for (const [, command] of await app.commands.fetch()) {
-      if(!["music","autoresponse","help"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
+      if(!["music","autoresponse","help","afk"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
     }
     await app.commands.create(new SlashCommandBuilder().setName("music")
       .setDescription("Open your private music dashboard")
@@ -83,6 +86,7 @@ client.once(Events.ClientReady, async c=>{
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     await app.commands.create(new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
+    await app.commands.create(afkCommand.toJSON());
     const target = await c.guilds.fetch(guild);
     for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
     try { await target.commands.create(musicCommand.toJSON()); log("info", "music_registered"); }
@@ -95,15 +99,20 @@ client.once(Events.ClientReady, async c=>{
     }
     void checkStartupNotice();
     rotatePresence();
-    log("info", "ready", {scope:"guild music, autoresponse and help; message content "+(messageContentEnabled?"enabled":"disabled")});
+    log("info", "ready", {scope:"guild music, autoresponse, help and afk; message content "+(messageContentEnabled?"enabled":"disabled")});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/help** — Show this guide in the channel.";
-const guildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).";
+const help = "**/help** — Show this guide privately.";
+const guildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).\n**/afk** — Toggle your AFK status in this server.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
-client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));});
+client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));void afk?.onMessage(m).catch(()=>log("warn","afk_notice_failed"));});
 client.on(Events.InteractionCreate, async i=>{
+  if(i.isChatInputCommand()&&i.commandName==="afk"){
+    if(afk)await afk.handle(i).catch(()=>log("warn","afk_action_failed"));
+    else await i.reply(afkReply("AFK is temporarily unavailable.")).catch(()=>{});
+    return;
+  }
   if(i.isButton()&&i.customId.startsWith(LASTFM_PREFIX)){await lastfm?.handle(i).catch(()=>log("warn","lastfm_action_failed"));return;}
   if((i.isChatInputCommand()&&i.commandName==="autoresponse")||((i.isButton()||i.isModalSubmit()||i.isStringSelectMenu())&&i.customId.startsWith(PREFIX))){
     await autoresponse.handle(i).catch(()=>log("warn","autoresponse_action_failed"));
@@ -160,6 +169,6 @@ client.on(Events.VoiceStateUpdate, (_oldState, state) => {
   music.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id,state.deaf);
 });
 client.on(Events.GuildDelete,g=>music.removeGuild(g.id));
-for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();lastfm?.shutdown();rules.close();client.destroy();process.exit(0);});
+for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();lastfm?.shutdown();rules.close();afkStore?.close();client.destroy();process.exit(0);});
 log("info", "startup");
 try { await client.login(token); } catch { log("error", "login_failed"); client.destroy(); process.exit(1); }
