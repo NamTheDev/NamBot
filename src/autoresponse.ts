@@ -132,6 +132,6 @@ export class Autoresponse {
     if((this.cooldown.get(k)??0)>now) return;
     this.cooldown.delete(k);this.cooldown.set(k,now+2000);
     while(this.cooldown.size>2048)this.cooldown.delete(this.cooldown.keys().next().value!);
-    await m.channel.send({content:response,allowedMentions:mentions,flags:MessageFlags.SuppressEmbeds}).catch(()=>{});
+    await m.channel.send({content:response,allowedMentions:{parse:["users"],repliedUser:false},flags:MessageFlags.SuppressEmbeds}).catch(()=>{});
   }
 }

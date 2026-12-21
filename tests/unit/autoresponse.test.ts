@@ -3,7 +3,8 @@ import {Database} from "bun:sqlite";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import { Rules, mayConfigure } from "../../src/autoresponse";
+import { ChannelType, MessageFlags, type Message } from "discord.js";
+import { Autoresponse, Rules, mayConfigure } from "../../src/autoresponse";
 describe("autoresponse",()=>{
   test("exact trimmed case insensitive, guild-isolated and CRUD",()=>{
     const r=new Rules(":memory:");
@@ -43,6 +44,21 @@ describe("autoresponse",()=>{
       expect(reopened.list("a")[0]?.revision).toBe(4);
       reopened.close();
     } finally {rmSync(dir,{recursive:true,force:true});}
+  });
+  test("automatic sends allow user mentions only, never role or mass mentions",async()=>{
+    const rules=new Rules(":memory:");
+    const response="Hello <@123456789012345678> <@&123456789012345679> @everyone @here";
+    rules.add("a","hello",response);
+    const sent:unknown[]=[];
+    const message={guildId:"a",author:{bot:false},webhookId:null,system:false,content:"HELLO",
+      guild:{members:{me:{}}},channel:{type:ChannelType.GuildText,permissionsFor:()=>({has:()=>true}),
+        send:async(payload:unknown)=>{sent.push(payload);}}} as unknown as Message;
+    const runtime=new Autoresponse(rules,["nam"],true);
+    try {
+      await runtime.onMessage(message);
+      await runtime.onMessage(message);
+      expect(sent).toEqual([{content:response,allowedMentions:{parse:["users"],repliedUser:false},flags:MessageFlags.SuppressEmbeds}]);
+    } finally {rules.close();}
   });
   test("bounds and authorization",()=>{
     const r=new Rules(":memory:");
