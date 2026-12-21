@@ -14,11 +14,11 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. Administrator permission is not required. Enable Message Content Intent for autoresponses; other features continue operating without it. Run `bun run start` to register /music globally for guild installations and /help in the configured Archive guild. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for help and autoresponse configuration (including the owner).
+Invite the bot with bot and applications.commands scopes. Administrator permission is not required. Enable Message Content Intent for autoresponses; other features continue operating without it. Run `bun run start` to register /music, /help and /autoresponse globally for guild installations. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for autoresponse configuration (including the owner).
 
 ## Commands
 
-- `/help`: display the command guide publicly in the configured Archive guild (existing allowlist applies).
+- `/help`: display the command guide publicly for all users in every installed guild.
 - `/music`: public music dashboard and successful results in any guild where NamBot is installed.
 - `/autoresponse`: public channel dashboard for that server’s independent text triggers; configuration remains allowlisted.
 
@@ -50,7 +50,7 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 
 ### Security
 
-Help has a one-second cooldown. Music is guild-scoped and voice-host-controlled. Authorization checks derive from the actual guild installation; help remains separately restricted. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
+Help has a one-second cooldown. Music is guild-scoped and voice-host-controlled. Authorization checks derive from the actual guild installation; help is open to all human users in matching guild installations. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
 
 ## Music
 
