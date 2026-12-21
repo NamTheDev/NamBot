@@ -8,11 +8,11 @@ import {Afk, AfkStore, AFK_BUTTON_PREFIX, afkCommand} from "../../src/afk";
 const user="111111111111111111", other="222222222222222222", pinger="333333333333333333";
 const now=Date.now();
 
-function interaction(kind: "slash"|"button", actor=user, guild="a", install="a") {
+function interaction(kind: "slash"|"button", actor=user, guild="a", install="a", expected:"on"|"off"="off") {
   const events: {kind:string; payload:any}[]=[];
   const input={
     guildId:guild, commandGuildId:null, context:InteractionContextType.Guild,
-    customId:AFK_BUTTON_PREFIX+user,
+    customId:AFK_BUTTON_PREFIX+user+":"+expected,
     authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:install},
     user:{id:actor,bot:false},
     reply:async(payload:any)=>{events.push({kind:"reply",payload});},
@@ -95,8 +95,13 @@ test("slash AFK opens a private dashboard; only its owner can use its single tog
     expect(on.events[0]?.kind).toBe("update");
     expect(label(on.events[0]?.payload)).toBe("End AFK");
     expect(s.active("a",user)).toBe(true);
-    const off=interaction("button");await afk.handleButton(off.i);
+    const off=interaction("button",user,"a","a","on");await afk.handleButton(off.i);
     expect(label(off.events[0]?.payload)).toBe("Start AFK");
+    expect(s.active("a",user)).toBe(false);
+    // Clicking a stale panel must refresh it rather than accidentally re-enable AFK.
+    const stale=interaction("button",user,"a","a","on");await afk.handleButton(stale.i);
+    expect(stale.events[0]?.kind).toBe("update");
+    expect(label(stale.events[0]?.payload)).toBe("Start AFK");
     expect(s.active("a",user)).toBe(false);
   }finally{s.close();}
 });

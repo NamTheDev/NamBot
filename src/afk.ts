@@ -92,7 +92,7 @@ export class Afk {
       .setDescription("**Recent mentions** (newest first)\n" + lines)
       .setFooter({text: "Mentions remain for 7 days (up to 15 per server). Messaging clears AFK automatically."})],
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(AFK_BUTTON_PREFIX + user).setLabel(active ? "End AFK" : "Start AFK")
+      new ButtonBuilder().setCustomId(AFK_BUTTON_PREFIX + user + ":" + (active ? "on" : "off")).setLabel(active ? "End AFK" : "Start AFK")
         .setStyle(active ? ButtonStyle.Secondary : ButtonStyle.Primary))],
     allowedMentions: silent};
   }
@@ -108,13 +108,18 @@ export class Afk {
 
   async handleButton(i: ButtonInteraction) {
     if (!i.customId.startsWith(AFK_BUTTON_PREFIX)) return;
-    const owner = i.customId.slice(AFK_BUTTON_PREFIX.length);
-    if (!i.guildId || i.user.id !== owner ||
+    const match = /^afk:toggle:(\d{17,20}):(on|off)$/.exec(i.customId);
+    const owner = match?.[1];
+    if (!i.guildId || !owner || i.user.id !== owner ||
       !publicHelpAllowed(i.guildId, i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall],
         null, i.context === InteractionContextType.Guild, i.user.bot)) {
       await i.reply(afkReply("This AFK dashboard is not available to you.")); return;
     }
     try {
+      // A panel shown before an auto-clear cannot silently turn AFK back on.
+      if (this.store.active(i.guildId, owner) !== (match?.[2] === "on")) {
+        await i.update(this.panel(i.guildId, owner)); return;
+      }
       this.store.toggle(i.guildId, owner);
       await i.update(this.panel(i.guildId, owner));
     } catch {
