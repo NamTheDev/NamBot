@@ -1,6 +1,6 @@
 import {expect,test} from "bun:test";
 import {guildMembers,guildCommandAllowed} from "../../src/auth";
-test("guild help remains restricted to configured members and guild install",()=>{
+test("legacy guild allowlist helper requires configured members and matching installation",()=>{
  const owner="123456789000000001",friend="123456789000000002",guild="123456789000000003";
  const members=guildMembers(owner,owner+","+friend);
  expect(guildCommandAllowed(friend,members,guild,guild,guild)).toBe(true);
