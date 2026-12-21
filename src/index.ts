@@ -91,7 +91,7 @@ client.once(Events.ClientReady, async c=>{
     }
     void checkStartupNotice();
     rotatePresence();
-    log("info", "ready", {scope:"guild music and autoresponse; archive help",autoresponse:messageContentEnabled});
+    log("info", "ready", {scope:"guild music and autoresponse; archive help; message content "+(messageContentEnabled?"enabled":"disabled")});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide. Replies are private.";
