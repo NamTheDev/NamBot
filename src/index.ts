@@ -77,7 +77,7 @@ client.once(Events.ClientReady, async c=>{
       if(!["music","autoresponse","help"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
     }
     await app.commands.create(new SlashCommandBuilder().setName("music")
-      .setDescription("Open your public music dashboard")
+      .setDescription("Open your private music dashboard")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     await app.commands.create(new SlashCommandBuilder().setName("autoresponse").setDescription("Manage this server’s autoresponses")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
@@ -99,7 +99,7 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide in the channel.";
-const guildHelp = "\n**/music** — Open the public dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).";
+const guildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));});
@@ -149,7 +149,7 @@ client.on(Events.InteractionCreate, async i=>{
   const command = i.commandName;
   try {
     const result = help+guildHelp;
-    await i.reply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
+    await i.reply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],flags:MessageFlags.Ephemeral,allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
     log("error", "command_failed", {command, duration_ms: Math.round(performance.now()-started)});

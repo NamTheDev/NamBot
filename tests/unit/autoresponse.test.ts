@@ -60,7 +60,7 @@ describe("autoresponse",()=>{
       expect(sent).toEqual([{content:response,allowedMentions:{parse:["users"],repliedUser:false},flags:MessageFlags.SuppressEmbeds}]);
     } finally {rules.close();}
   });
-  test("dashboard is public for whitelist; authorization denials remain private",async()=>{
+  test("dashboard is private for whitelist; authorization denials remain private",async()=>{
     const rules=new Rules(":memory:");
     rules.add("a","hello","hi");
     const runtime=new Autoresponse(rules,["nam","friend"],true);
@@ -69,15 +69,29 @@ describe("autoresponse",()=>{
       isChatInputCommand:()=>true,reply:async(payload:unknown)=>{replies.push(payload);}} as unknown as ChatInputCommandInteraction);
     try {
       await runtime.handle(input("nam"));
-      expect(replies[0].flags).toBeUndefined();
+      expect(replies[0].flags).toBe(MessageFlags.Ephemeral);
       expect(replies[0].embeds[0].toJSON().description).toContain("hello");
       expect(replies[0].allowedMentions.parse).toEqual([]);
       await runtime.handle(input("friend"));
-      expect(replies[1].flags).toBeUndefined();
+      expect(replies[1].flags).toBe(MessageFlags.Ephemeral);
       await runtime.handle(input("other"));
       expect(replies[2].flags).toBe(MessageFlags.Ephemeral);
       expect(replies[2].embeds[0].toJSON().description).toBe("Not authorized.");
     } finally {rules.close();}
+  });
+  test("old public dashboards cannot expose updated configuration",async()=>{
+    const rules=new Rules(":memory:");
+    const runtime=new Autoresponse(rules,["nam"],true);
+    const replies:any[]=[];
+    const input={guildId:"a",user:{id:"nam"},authorizingIntegrationOwners:{0:"a"},isChatInputCommand:()=>false,
+      customId:"autoresponse:submit:add",message:{flags:{has:()=>false}},
+      reply:async(payload:unknown)=>{replies.push(payload);}} as unknown as Parameters<typeof runtime.handle>[0];
+    try{
+      await runtime.handle(input);
+      expect(replies[0]?.flags).toBe(MessageFlags.Ephemeral);
+      expect(replies[0]?.embeds[0].toJSON().description).toContain("Reopen /autoresponse");
+      expect(rules.list("a")).toHaveLength(0);
+    }finally{rules.close();}
   });
   test("bounds and authorization",()=>{
     const r=new Rules(":memory:");
