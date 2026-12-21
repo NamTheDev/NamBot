@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { ApplicationIntegrationType, ChannelType, InteractionContextType, type ChatInputCommandInteraction, type VoiceChannel, type Client } from "discord.js";
 import { MusicCommands, musicContextAllowed } from "../../src/music-command";
-import { MusicRuntime, MusicSourcePreferences, allowedPrivateListener, allowedPrivateRoom } from "../../src/music-runtime";
+import { MusicRuntime } from "../../src/music-runtime";
 import { parseYouTubeSongs, YouTubeMusicLibrary, youtubeDlArgs, youtubeTrackId, isYouTubeTrack } from "../../src/music-youtube";
 import { MusicVoice, streamFfmpegArgs } from "../../src/music-voice";
 
 const owner="111111111111111111", friend="222222222222222222", guest="333333333333333333", bot="444444444444444444";
-const scope={owner,guild:"guild",sourceUsers:[owner,friend]};
+const scope={owner,guild:"guild",publicMusic:true as const};
 const song={videoId:"aBcD_ef-123",title:"Song",artist:"Artist",album:"Album",durationSeconds:180};
 const track=parseYouTubeSongs([song])[0]!;
 function interaction(user:string,options:{guild?:string;install?:string;commandGuild?:string|null;voice?:string;bot?:boolean}={}){
@@ -19,15 +19,6 @@ function interaction(user:string,options:{guild?:string;install?:string;commandG
       voiceStates:{cache:new Map(options.voice?[[user,{channelId:options.voice}]]:[])},
     }} as unknown as ChatInputCommandInteraction;
 }
-test("YouTube Music is the default everywhere and only the explicit whitelist can switch",()=>{
-  const a=new MusicSourcePreferences([owner,friend],true), b=new MusicSourcePreferences([owner,friend],true);
-  expect(a.source(owner)).toBe("youtube");expect(a.source(friend)).toBe("youtube");expect(a.source(guest)).toBe("youtube");
-  expect(a.toggle(guest)).toBe(false);expect(a.toggle(owner)).toBe(true);
-  expect(a.source(owner)).toBe("jellyfin");expect(a.source(friend)).toBe("youtube");expect(b.source(owner)).toBe("youtube");
-  expect(a.toggle(friend)).toBe(true);expect(a.toggle(owner)).toBe(true);
-  expect(a.source(owner)).toBe("youtube");expect(a.source(friend)).toBe("jellyfin");
-  expect(new MusicSourcePreferences([owner],false).toggle(owner)).toBe(false);
-});
 test("accepts global guild-installed music but rejects cross-guild, user-installed or bot actions",()=>{
   expect(musicContextAllowed(interaction(guest),scope)).toBe(true);
   expect(musicContextAllowed(interaction(guest,{commandGuild:"guild"}),scope)).toBe(true);
@@ -36,18 +27,19 @@ test("accepts global guild-installed music but rejects cross-guild, user-install
   expect(musicContextAllowed(interaction(guest,{commandGuild:"other"}),scope)).toBe(false);
   expect(musicContextAllowed(interaction(guest,{bot:true}),scope)).toBe(false);
 });
-test("ordinary users cannot directly call private library actions; whitelist is not dependent on Discord roles",async()=>{
-  const library=new MusicCommands(undefined,undefined,{source:"jellyfin"});
-  for(const action of ["dashboard","search","play","queue","stop","skip","resume","transfer-host"] as const)
-    expect(library.may(interaction(guest,{voice:"voice"}),scope,action)).toBe(false);
-  expect(await library.find(interaction(guest),scope,"private")).toEqual([]);
-  expect((await library.execute(interaction(guest),scope,{action:"play",query:"private"})).content).toBe("Not authorized.");
-  expect(library.may(interaction(owner),scope,"search")).toBe(true);
-  expect(library.may(interaction(friend),scope,"search")).toBe(true);
-  expect(library.may(interaction(friend),{...scope,sourceSelected:()=>false},"search")).toBe(false);
+test("all users can search YouTube and local source is disabled even for owner and former whitelist",async()=>{
+  const local=new MusicCommands(undefined,undefined,{source:"jellyfin"});
+  for(const id of [owner,friend,guest]){
+    for(const action of ["dashboard","search","play","queue","stop","skip","resume","transfer-host"] as const)
+      expect(local.may(interaction(id,{voice:"voice"}),scope,action)).toBe(false);
+    expect(await local.find(interaction(id),scope,"private")).toEqual([]);
+    expect((await local.execute(interaction(id),scope,{action:"play",query:"private"})).content).toBe("Not authorized.");
+  }
   const youtube=new MusicCommands(undefined,undefined,{source:"youtube",youtube:new YouTubeMusicLibrary(async()=>[song])});
-  expect(youtube.may(interaction(guest),scope,"search")).toBe(true);
-  expect((await youtube.find(interaction(guest),scope,"artist song"))[0]?.value).toBe(track.id);
+  for(const id of [owner,friend,guest]){
+    expect(youtube.may(interaction(id),scope,"search")).toBe(true);
+    expect((await youtube.find(interaction(id),scope,"artist song"))[0]?.value).toBe(track.id);
+  }
   expect(await youtube.loadAlbums(interaction(guest),scope)).toEqual([]);
 });
 test("during an active YouTube session only the host can skip, stop and transfer",()=>{
@@ -86,24 +78,11 @@ test("YouTube metadata cache resolves only offered IDs without arbitrary lookups
   expect(await y.search(track.id)).toEqual([track]);expect(calls).toBe(1);
   now=16*60_000;expect(await y.search(track.id)).toEqual([]);
 });
-test("private music room excludes non-whitelisted users and other bots, stops when they join",()=>{
-  expect(allowedPrivateListener([owner,friend],bot,bot)).toBe(true);
-  expect(allowedPrivateListener([owner,friend],guest,bot)).toBe(false);
-  const room=(ids:string[])=>({client:{user:{id:bot}},members:new Map(ids.map(id=>[id,{}]))}) as unknown as VoiceChannel;
-  expect(allowedPrivateRoom([owner,friend],room([owner,friend,bot]))).toBe(true);
-  expect(allowedPrivateRoom([owner,friend],room([owner,guest,bot]))).toBe(false);
-  const voice=new MusicVoice("/unused",undefined,{allowedListener:(id,b)=>allowedPrivateListener([owner,friend],id,b)});
-  (voice as unknown as {session:unknown}).session={guild:"guild",channel:"voice",host:owner};
-  let stopped=0;voice.stop=()=>{stopped++;return true;};
-  voice.voiceStateChanged("guild",friend,"voice",bot);expect(stopped).toBe(0);
-  voice.voiceStateChanged("other",guest,"voice",bot);expect(stopped).toBe(0);
-  voice.voiceStateChanged("guild",guest,"voice",bot);expect(stopped).toBe(1);
-});
-test("each guild has distinct YouTube and Jellyfin voice and queue objects",()=>{
-  const runtime=new MusicRuntime({} as Client,owner,"archive",[owner,friend],undefined,"unused");
+test("each guild has distinct YouTube voice and queue objects; production has no local provider",()=>{
+  const runtime=new MusicRuntime({} as Client,owner);
   const a=runtime.forGuild("one"), b=runtime.forGuild("two");
   expect(a.youtube.voice).not.toBe(b.youtube.voice);
-  expect(a.youtube.voice).not.toBe(a.jellyfin.voice);
+  expect(Object.keys(a).sort()).toEqual(["dashboard","youtube"]);
   expect(runtime.forGuild("one")).toBe(a);
   runtime.shutdown();
 });

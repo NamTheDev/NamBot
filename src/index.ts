@@ -2,7 +2,6 @@ import { guildMembers, guildCommandAllowed } from "./auth";
 import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
-import { fileURLToPath } from "node:url";
 import { musicCommand } from "./music-command";
 import { MusicRuntime } from "./music-runtime";
 import { Cooldowns } from "./cooldown";
@@ -13,8 +12,6 @@ const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const members=guildMembers(owner,Bun.env.GUILD_MEMBER_IDS);
-const sourceUsers=guildMembers(owner,Bun.env.MUSIC_SOURCE_USER_IDS);
-const musicRoot=Bun.env.JELLYFIN_MUSIC_DIR;
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const retiredCommands = new Set(["owner","status","autoresponse","voice-suggestions"]);
 const commands = [new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")];
@@ -22,8 +19,7 @@ let activity: string = nextActivity();
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
-const music=new MusicRuntime(client,owner,guild,sourceUsers,musicRoot,
-  fileURLToPath(new URL("../state/music-queue.sqlite", import.meta.url)));
+const music=new MusicRuntime(client,owner);
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -85,18 +81,13 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide. Replies are private.";
-const privateGuildHelp = "\n**/music** — Open the private dashboard for playback, search, albums, queue, resume, skip, stop and host transfer.";
+const privateGuildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
   if(i.isAutocomplete()){ if(i.commandName==="music")await i.respond([]).catch(()=>{}); return; }
   if((i.isButton()||i.isStringSelectMenu())&&i.customId.startsWith("music-album:")){
-    try{if(i.guildId)await music.forGuild(i.guildId).albums.handle(i);else await i.reply(privateReply("Not authorized."));}
-    catch{
-      log("warn","music_album_search_action_failed");
-      if(i.deferred||i.replied)await i.followUp(privateReply("Unable to load that selection.")).catch(()=>{});
-      else await i.reply(privateReply("Unable to load that selection.")).catch(()=>{});
-    }
+    await i.reply(privateReply("Local album browsing has been retired. Open /music for YouTube Music.")).catch(()=>{});
     return;
   }
   if(i.isChatInputCommand()&&i.commandName==="music"){

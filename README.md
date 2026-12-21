@@ -21,7 +21,7 @@ Invite the bot with bot and applications.commands scopes. No privileged intents 
 - `/help`: display the private command guide.
 - `/music`: private music controls in any guild where NamBot is installed.
 
-Server administration is performed outside Discord. Retired commands and stale controls are rejected. YouTube Music playback notices appear only in the active voice channel's chat; Jellyfin metadata stays in private replies. Administrator is not a bypass for the Jellyfin whitelist.
+Server administration is performed outside Discord. Retired commands and stale controls are rejected. YouTube Music playback notices appear only in the active voice channel's chat. Local library playback is retired.
 
 ## Presence
 
@@ -45,15 +45,15 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 
 ### Security
 
-Help has a one-second cooldown. Music is guild-scoped, voice-host-controlled, and source-authorized on every action; the whitelist is configured separately from help. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
+Help has a one-second cooldown. Music is guild-scoped and voice-host-controlled. Authorization checks derive from the actual guild installation; help remains separately restricted. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
 
 ## Music
 
 Install `yt-dlp` and `ffmpeg` with libopus support. Install Python dependencies in an independent virtual environment: `python3 -m venv /path/to/venv`, then `/path/to/venv/bin/python -m pip install -r requirements-music.txt`. Set `YTMUSIC_PYTHON` in the private .env to that Python executable. YouTube Music uses public song metadata from ytmusicapi, a validated video ID, and an audio-only yt-dlp pipe to Ogg Opus FFmpeg output for Discord. Nothing is downloaded to a persistent media file; no cookies, credentials or arbitrary media URLs are accepted.
 
-Set `JELLYFIN_MUSIC_DIR` to an absolute, read-only local music directory if available. Set `MUSIC_SOURCE_USER_IDS` to a private comma-separated allowlist containing the configured owner; if omitted only the owner can switch. Never commit user IDs or credentials. The default is YouTube Music for every member; only this allowlist can switch to Jellyfin per guild. Local album browsing and saved Archive queue are only available on Jellyfin. Source choice resets at restart. Jellyfin playback is only allowed in rooms containing whitelisted users and NamBot: it stops if another listener joins. Jellyfin names and covers are never publicly announced.
+YouTube Music is the only active source for every user in every installed guild. No local library, source selector, private media, or former Jellyfin SQLite queue is loaded. The former local implementation and its regression fixtures are retained as historical code but are not exposed through the production guild runtime.
 
-Run **`/music`** to open the private dashboard. No subcommands are registered. Play/Search returns a private track picker, Queue shows upcoming tracks, Resume restarts a saved queue, Skip/Stop are host-controlled during playback, Refresh updates status, and Transfer music host requires another human in the same voice room (Jellyfin hosts must also be whitelisted). Source switching invalidates prior result controls; switching doesn't interrupt another active source. Only one playback session per guild and up to four simultaneous streams across the bot. Separate per-guild queues, controls, and source preferences; YouTube and non-Archive queues are memory-only. The original Archive Jellyfin queue remains in its private SQLite scope. Maximum 25 upcoming tracks, no automatic join, idle disconnect after 30 seconds. Host departure ends playback. NamBot joins self-deafened and uses only View Channel, Connect, Speak (plus optional Send Messages/Embed Links/Attach Files for public YouTube now-playing notices).
+Run **`/music`** to open the private dashboard. No subcommands are registered. Play/Search offers a private track picker, Queue shows upcoming tracks, Resume restarts a queued session if available, Skip/Stop are host-controlled during playback, Refresh updates status, and Transfer music host requires another human in the same voice room. Only one playback session per guild and up to four simultaneous streams across the bot. Queues are per guild, memory-only, limited to 25 upcoming tracks; no automatic join, idle disconnect after 30 seconds. Host departure ends playback. NamBot joins self-deafened and uses only View Channel, Connect, Speak (plus optional Send Messages/Embed Links/Attach Files for public now-playing notices).
 
 ## Homeserver operations
 

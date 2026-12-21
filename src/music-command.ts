@@ -24,13 +24,13 @@ export type MusicRequest =
   {action:"queue"|"skip"|"stop"|"resume"}|
   {action:"transfer-host";target:string};
 export type MusicAction=MusicRequest["action"]|"dashboard";
-export type MusicScope=Readonly<{owner:string;guild:string;sourceUsers?:readonly string[];sourceSelected?:(user:string,source:MusicSource)=>boolean}>;
+export type MusicScope=Readonly<{owner:string;guild:string;publicMusic?:true}>;
 export type MusicSurface=ChatInputCommandInteraction|ButtonInteraction|ModalSubmitInteraction|StringSelectMenuInteraction|UserSelectMenuInteraction;
 export function musicContextAllowed(i:MusicSurface,scope:MusicScope):boolean {
   return i.inCachedGuild()&&i.guildId===scope.guild&&i.context===InteractionContextType.Guild&&
     i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===scope.guild&&!i.user.bot&&
     i.channel?.guildId===scope.guild&&i.channel.id===i.channelId&&
-    (!i.isChatInputCommand()||i.commandGuildId===scope.guild||(scope.sourceUsers!==undefined&&i.commandGuildId===null));
+    (!i.isChatInputCommand()||i.commandGuildId===scope.guild||(scope.publicMusic===true&&i.commandGuildId===null));
 }
 type CommandOptions=VoiceOptions&{library?:MusicLibrary;youtube?:YouTubeMusicLibrary};
 type Guarded=Readonly<{expected:string|number|symbol|undefined}>;
@@ -135,8 +135,6 @@ export class MusicCommands {
     if(!me||!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return playFailure("I need View Channel, Connect, and Speak in your voice channel.");
     }
-    if(this.options.allowedRoom&&!this.options.allowedRoom(current))
-      return playFailure("Jellyfin playback requires a voice room containing only the music-source whitelist and NamBot.");
     if(this.options.blocked?.())return playFailure("Another music session is active or the stream limit was reached.");
     const status=await this.voice.enqueue(current,track,resume ? {host:i.user.id,resume:true} : {host:i.user.id});
     const root=this.source==="jellyfin"?this.library.root:undefined;
@@ -168,12 +166,12 @@ export class MusicCommands {
     const actorChannel=i.guild.voiceStates.cache.get(i.user.id)?.channelId;
     const sameRoom=!!voiceChannel&&actorChannel===voiceChannel;
     const isHost=sameRoom&&this.voice.hostId===i.user.id;
-    if(scope.sourceUsers===undefined){
+    if(!scope.publicMusic){
       if(action==="transfer-host")return isHost;
       return i.user.id===scope.owner||(isHost&&action==="dashboard");
     }
-    if(scope.sourceSelected&&!scope.sourceSelected(i.user.id,this.source))return false;
-    if(this.source==="jellyfin"&&!scope.sourceUsers.includes(i.user.id))return false;
+    // A production guild scope is YouTube-only. The historical local implementation is not routable.
+    if(this.source!=="youtube")return false;
     if(action==="dashboard"||action==="search")return true;
     if(action==="transfer-host"||action==="skip")return isHost;
     if(action==="stop")return voiceChannel?isHost:!!actorChannel;
@@ -184,8 +182,8 @@ export class MusicCommands {
 
   async find(i:MusicSurface,scope:MusicScope,query:string){
     if(!this.may(i,scope,"search")||!query.trim()||query.length>120)return [];
-    const tracks=await this.library.search(query);
-    return this.may(i,scope,"search")?musicChoices(tracks,query):[];
+    const tracks=await this.search(query);
+    return this.may(i,scope,"search")?musicChoices(tracks,this.source==="youtube"?"":query):[];
   }
 
   async run(i:ChatInputCommandInteraction,scope:MusicScope,guarded?:Guarded):Promise<MusicReply>{
@@ -203,7 +201,6 @@ export class MusicCommands {
       if(!channel||!/^\d{17,20}$/.test(id)||id===i.user.id||i.guild.voiceStates.cache.get(id)?.channelId!==channel){
         return reply("Choose another person in the current voice channel.");
       }
-      if(this.source==="jellyfin"&&scope.sourceUsers&&!scope.sourceUsers.includes(id))return reply("Jellyfin hosts must be whitelisted.");
       const selected=i.guild.members.cache.get(id)??await i.guild.members.fetch(id).catch(()=>undefined);
       if(!selected||selected.id!==id||selected.user.bot||selected.user.system){
         return reply("The target must be a member in the current voice channel.");
