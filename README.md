@@ -18,8 +18,8 @@ Invite the bot with bot and applications.commands scopes. Administrator permissi
 
 ## Commands
 
-- `/help`: display the private command guide.
-- `/music`: private music controls in any guild where NamBot is installed.
+- `/help`: display the command guide publicly in the configured Archive guild (existing allowlist applies).
+- `/music`: public music dashboard and successful results in any guild where NamBot is installed.
 - `/autoresponse`: public channel dashboard for that server’s independent text triggers; configuration remains allowlisted.
 
 Server administration is performed outside Discord. Retired commands and stale controls are rejected. YouTube Music playback notices appear only in the active voice channel's chat. Local library playback is retired.
@@ -58,7 +58,7 @@ Install `yt-dlp` and `ffmpeg` with libopus support. Install Python dependencies 
 
 YouTube Music is the only active source for every user in every installed guild. No local library, source selector, private media, or former Jellyfin SQLite queue is loaded. The former local implementation and its regression fixtures are retained as historical code but are not exposed through the production guild runtime.
 
-Run **`/music`** to open the private dashboard. No subcommands are registered. Play/Search offers a private track picker, Queue shows upcoming tracks, Resume restarts a queued session if available, Skip/Stop are host-controlled during playback, Refresh updates status, and Transfer music host requires another human in the same voice room. Only one playback session per guild and up to four simultaneous streams across the bot. Queues are per guild, memory-only, limited to 25 upcoming tracks; no automatic join, idle disconnect after 30 seconds. Host departure ends playback. NamBot joins self-deafened and uses only View Channel, Connect, Speak (plus optional Send Messages/Embed Links/Attach Files for public now-playing notices).
+Run **`/music`** to open the public dashboard. Only its opener can use its controls; existing host/voice rules remain. Successful search and action results appear in the channel; unavailable controls and failures stay private. No subcommands are registered. Play/Search offers a public track picker bound to its original requester, Queue shows upcoming tracks, Resume restarts a queued session if available, Skip/Stop are host-controlled during playback, Refresh updates status, and Transfer music host requires another human in the same voice room. Only one playback session per guild and up to four simultaneous streams across the bot. Queues are per guild, memory-only, limited to 25 upcoming tracks; no automatic join, idle disconnect after 30 seconds. Host departure ends playback. NamBot joins self-deafened and uses only View Channel, Connect, Speak (plus optional Send Messages/Embed Links/Attach Files for public now-playing notices).
 
 ## Homeserver operations
 

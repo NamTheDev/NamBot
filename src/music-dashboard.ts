@@ -6,7 +6,7 @@ import {
 import type {
   ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction,
 } from "discord.js";
-import { deliverMusicReply, type MusicReply } from "./music-reply";
+import { deliverMusicReply, publishMusicReply, type MusicReply } from "./music-reply";
 
 type Component = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction | UserSelectMenuInteraction;
 export type MusicDashboardInteraction = ChatInputCommandInteraction | Component;
@@ -112,7 +112,7 @@ export class MusicDashboard {
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
     const status = this.actions.may(i, "queue") ? this.actions.status?.(i) : undefined;
     return { embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
-      .setDescription([this.actions.sourceLabel?"**Source:** "+this.actions.sourceLabel:undefined,status, "Only you can use this panel. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
+      .setDescription([this.actions.sourceLabel?"**Source:** "+this.actions.sourceLabel:undefined,status, "Only the person who opened this dashboard can use its controls. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
       components, allowedMentions: mentions };
   }
 
@@ -120,7 +120,7 @@ export class MusicDashboard {
     const token = secret(), guards = this.guards(i), frame = this.frame(i, token);
     if (!frame.components.length) { await i.reply({ content: "You don’t have any music controls here right now.",
       flags: MessageFlags.Ephemeral, allowedMentions: mentions }); return; }
-    const sent = await i.reply({ ...frame, flags: MessageFlags.Ephemeral, withResponse: true });
+    const sent = await i.reply({ ...frame, withResponse: true });
     const message = sent.resource?.message ?? await i.fetchReply();
     this.panels.delete(i.user.id);
     this.panels.set(i.user.id, { token, actor: i.user.id, channel: i.channelId, message: message.id, busy: false, guards });
@@ -179,13 +179,13 @@ export class MusicDashboard {
       return;
     }
     if (!this.canRun(i, panel, "play")) {
-      await i.editReply({ content: offered.slice(0, 8).map(choice => "- " + escapeMarkdown(choice.name)).join("\n"), allowedMentions: mentions });
+      await publishMusicReply(i,{ content: offered.slice(0, 8).map(choice => "- " + escapeMarkdown(choice.name)).join("\n"), allowedMentions: mentions });
       return;
     }
     const id = secret();
     const select = new StringSelectMenuBuilder().setCustomId(PREFIX + "result:" + id).setPlaceholder("Choose a track to play")
       .setMinValues(1).setMaxValues(1).addOptions(...offered.map((choice, index) => ({ label: choice.name, value: String(index) })));
-    const message = await i.editReply({ content: "Choose a match to play or queue.",
+    const message = await publishMusicReply(i,{ content: "Choose a match to play or queue.",
       components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select)], allowedMentions: mentions });
     if (allowed()) {
       this.tickets.set(id, { kind: "result", panel, message: message.id, offered });

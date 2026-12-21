@@ -7,17 +7,19 @@ const reply:MusicReply={content:"Now playing",visible:true,embeds:[
   {title:"Track",description:"**Artist:** Example",image:{url:"attachment://cover.jpg"}}
 ],files:[cover]};
 
-test("a music result edits the original private response once, even when marked as a success",async()=>{
+test("a successful music result follows a private acknowledgement with a public interaction response",async()=>{
   const sent:unknown[]=[];
   const interaction={
     editReply:async(payload:unknown)=>{sent.push(payload);},
+    followUp:async(payload:unknown)=>{sent.push(payload);},
+    deleteReply:async()=>{sent.push("deleted");},
     channel:{send:async()=>{throw Error("No command result may use channel.send");}},
   } as unknown as Parameters<typeof deliverMusicReply>[0];
   await deliverMusicReply(interaction,reply);
-  expect(sent).toEqual([{embeds:reply.embeds,files:[cover],allowedMentions:{parse:[]}}]);
+  expect(sent).toEqual([{content:"Preparing channel response…",allowedMentions:{parse:[]}},{content:undefined,embeds:reply.embeds,files:[cover],allowedMentions:{parse:[]},flags:[]},"deleted"]);
 });
 
-test("a private settings result also edits the single original response",async()=>{
+test("a private error or non-public result edits the original response only",async()=>{
   const sent:unknown[]=[];
   const interaction={editReply:async(payload:unknown)=>{sent.push(payload);}} as unknown as Parameters<typeof deliverMusicReply>[0];
   await deliverMusicReply(interaction,{content:"",visible:false,embeds:[{title:"Album details"}]});

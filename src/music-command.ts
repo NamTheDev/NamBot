@@ -12,7 +12,7 @@ import { musicPresentation } from "./music-presentation";
 import type { MusicReply } from "./music-reply";
 
 export const musicCommand = new SlashCommandBuilder()
-  .setName("music").setDescription("Open your private music dashboard");
+  .setName("music").setDescription("Open your public music dashboard");
 
 const label = (track: Track) => escapeMarkdown(track.label).slice(0, 130);
 const choices = (tracks: readonly Track[], count = 8) => tracks.slice(0, count).map(track =>
@@ -39,8 +39,8 @@ type PlayResult={reply:MusicReply;added:boolean};
 const playFailure=(content:string):PlayResult=>({reply:reply(content),added:false});
 async function present(content:string,visible:boolean,action:Parameters<typeof musicPresentation>[0],
   tracks:readonly Track[],options?:Parameters<typeof musicPresentation>[2]):Promise<MusicReply>{
-  try{return {content,visible,...await musicPresentation(action,tracks,options)};}
-  catch{log("warn","music_presentation_unavailable");return reply(content,visible);}
+  try{return {content,visible,publicResult:true,...await musicPresentation(action,tracks,options)};}
+  catch{log("warn","music_presentation_unavailable");return {...reply(content,visible),publicResult:true};}
 }
 
 export function isMusicAction(value:string|null):value is MusicAction {
