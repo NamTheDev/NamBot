@@ -177,6 +177,11 @@ export class MusicVoice {
     }
   }
 
+  playbackMs():number|undefined {
+    const s=this.session,state=s?.player.state;
+    return s&&state?.status===AudioPlayerStatus.Playing&&state.resource.metadata===s.generation?state.resource.playbackDuration:undefined;
+  }
+
   snapshot() {
     const s = this.session;
     return { current: s?.track, queue: s?.queue.slice() ?? this.pending.slice() };
