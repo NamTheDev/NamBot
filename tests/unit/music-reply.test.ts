@@ -7,7 +7,7 @@ const reply:MusicReply={content:"Now playing",visible:true,embeds:[
   {title:"Track",description:"**Artist:** Example",image:{url:"attachment://cover.jpg"}}
 ],files:[cover]};
 
-test("a successful music result follows a private acknowledgement with a public interaction response",async()=>{
+test("a successful music result edits only the private acknowledgement",async()=>{
   const sent:unknown[]=[];
   const interaction={
     editReply:async(payload:unknown)=>{sent.push(payload);},
@@ -16,7 +16,7 @@ test("a successful music result follows a private acknowledgement with a public 
     channel:{send:async()=>{throw Error("No command result may use channel.send");}},
   } as unknown as Parameters<typeof deliverMusicReply>[0];
   await deliverMusicReply(interaction,reply);
-  expect(sent).toEqual([{content:"Preparing channel response…",allowedMentions:{parse:[]}},{content:undefined,embeds:reply.embeds,files:[cover],allowedMentions:{parse:[]},flags:[]},"deleted"]);
+  expect(sent).toEqual([{embeds:reply.embeds,files:[cover],allowedMentions:{parse:[]}}]);
 });
 
 test("a private error or non-public result edits the original response only",async()=>{

@@ -90,7 +90,8 @@ export class Autoresponse {
     if(!this.allowed(i)||!i.guildId){await i.reply(this.error("Not authorized."));return;}
     const guild=i.guildId;
     try {
-      if(i.isChatInputCommand()){await i.reply(this.frame(guild));return;}
+      if(i.isChatInputCommand()){await i.reply({...this.frame(guild),flags:MessageFlags.Ephemeral});return;}
+      if(!i.message?.flags.has(MessageFlags.Ephemeral)){await i.reply(this.error("Reopen /autoresponse for private controls."));return;}
       const action=i.customId.slice(PREFIX.length);
       if(i.isButton()) {
         if(action==="add"){await i.showModal(this.modal("add"));return;}

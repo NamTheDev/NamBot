@@ -71,9 +71,9 @@ function setup() {
     deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, transferOnly: () => { onlyTransfer = true; } };
 }
 
-test("panel is public, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
+test("panel is private, includes all requested controls, and binds the original actor, guild, channel and message", async () => {
   const f = setup(), view = await f.open(), payload=view.seen[0]?.payload;
-  expect(payload?.flags).toBeUndefined();
+  expect(payload?.flags).toBe(MessageFlags.Ephemeral);
   expect(payload?.components).toHaveLength(3);
   for (const name of ["play", "search", "queue", "skip", "stop", "resume", "albums", "refresh", "transfer-host", "lastfm"])
     expect(panelId(payload,name)).toEndWith(":" + name);
@@ -87,9 +87,8 @@ test("panel is public, includes all requested controls, and binds the original a
   const future = spyOn(Date,"now").mockReturnValue(Date.now() + 30 * 60_000);
   try {
     const events=await f.hit(mock({kind:"button",customId}));
-    expect(events.map(event=>event.kind)).toEqual(["defer","edit","followup","delete"]);
+    expect(events.map(event=>event.kind)).toEqual(["defer","edit"]);
     expect(events[0]?.payload?.flags).toBe(MessageFlags.Ephemeral);
-    expect(events[2]?.payload?.flags).toEqual([]);
     expect(f.calls).toHaveLength(1);
   } finally { future.mockRestore(); }
 });
@@ -104,8 +103,8 @@ test("opening one user's new panel invalidates only their old panel and its dial
   const oldId=panelId(initial,"queue"), latestId=panelId(latest.seen[0]?.payload,"queue");
   expect((await f.hit(mock({kind:"button",customId:oldId})))[0]?.kind).toBe("reply");
   expect((await f.hit(mock({kind:"modal",customId:modal})))[0]?.kind).toBe("reply");
-  expect((await f.hit(mock({kind:"button",customId:otherId,actor:TARGET,source:"other-panel"}))).map(x=>x.kind)).toEqual(["defer","edit","followup","delete"]);
-  expect((await f.hit(mock({kind:"button",customId:latestId,source:"latest-panel"}))).map(x=>x.kind)).toEqual(["defer","edit","followup","delete"]);
+  expect((await f.hit(mock({kind:"button",customId:otherId,actor:TARGET,source:"other-panel"}))).map(x=>x.kind)).toEqual(["defer","edit"]);
+  expect((await f.hit(mock({kind:"button",customId:latestId,source:"latest-panel"}))).map(x=>x.kind)).toEqual(["defer","edit"]);
   expect(f.calls).toHaveLength(2);
 });
 
@@ -137,11 +136,11 @@ test("Play/Search offer safe result slots and never accept track IDs that were n
     const other=await f.hit(mock({kind:"modal",customId:modal!,actor:TARGET}));
     expect(other[0]?.kind).toBe("reply");
     const query=await f.hit(mock({kind:"modal",customId:modal!,responseId:"result"}));
-    const select=resultId(query[2]?.payload);
+    const select=resultId(query[1]?.payload);
     expect((await f.hit(mock({kind:"string",customId:select,source:"wrong-result",values:["0"]})))[0]?.kind).toBe("reply");
     expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:[TRACK]})))[0]?.kind).toBe("reply");
     const chosen=await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]}));
-    expect(chosen.map(event => event.kind)).toEqual(["defer", "edit", "followup", "delete"]);
+    expect(chosen.map(event => event.kind)).toEqual(["defer", "edit"]);
     expect((await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]})))[0]?.kind).toBe("reply");
   }
   expect(f.finds()).toBe(2);
@@ -154,8 +153,8 @@ test("search-only actors cannot use results to play, and retired dashboard contr
   const modal=(await f.hit(mock({kind:"button",customId:search})))[0]?.modal?.custom_id;
   f.denyPlay();
   const query=await f.hit(mock({kind:"modal",customId:modal!}));
-  expect(query[2]?.payload?.components).toBeUndefined();
-  expect(query[2]?.payload?.content).toContain("Example Track");
+  expect(query[1]?.payload?.components).toBeUndefined();
+  expect(query[1]?.payload?.content).toContain("Example Track");
   expect(JSON.stringify(payload?.components)).not.toContain("voice-control");
   const retired=search.replace(/:search$/,":voice-control");
   expect((await f.hit(mock({kind:"string",customId:retired,values:["opt-in"]})))[0]?.kind).toBe("reply");
@@ -168,14 +167,14 @@ test("a transferred host sees only the handoff control", async () => {
   const view = await f.open(), payload=view.seen[0]?.payload;
   expect(payload?.components).toHaveLength(2);
   expect(panelId(payload,"transfer-host")).toEndWith(":transfer-host");
-  expect(payload?.flags).toBeUndefined();
+  expect(payload?.flags).toBe(MessageFlags.Ephemeral);
 });
 
-test("Resume is routed through the public authorized dashboard", async () => {
+test("Resume is routed through the private authorized dashboard", async () => {
   const f = setup(), view = await f.open();
   const customId = panelId(view.seen[0]?.payload, "resume");
   expect((await f.hit(mock({kind:"button",customId,actor:TARGET})))[0]?.kind).toBe("reply");
-  expect((await f.hit(mock({kind:"button",customId}))).map(x=>x.kind)).toEqual(["defer","edit","followup","delete"]);
+  expect((await f.hit(mock({kind:"button",customId}))).map(x=>x.kind)).toEqual(["defer","edit"]);
   expect(f.calls).toEqual([{request:{action:"resume"},guard:undefined}]);
 });
 
