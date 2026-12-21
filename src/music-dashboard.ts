@@ -23,6 +23,7 @@ export interface MusicDashboardActions {
   may(i: MusicDashboardInteraction, action: Action): boolean;
   guard(i: MusicDashboardInteraction, action: Guarded): MusicDashboardGuard;
   browse?(i: ButtonInteraction): Promise<void>;
+  lastfm?(i: ButtonInteraction): Promise<void>;
   status?(i: MusicDashboardInteraction): string;
   sourceLabel?:string;
   find(i: MusicDashboardInteraction, query: string): readonly Choice[] | Promise<readonly Choice[]>;
@@ -107,6 +108,7 @@ export class MusicDashboard {
       new ButtonBuilder().setCustomId(id("albums")).setLabel("Albums").setStyle(ButtonStyle.Secondary));
     if (this.actions.may(i, "queue") || this.actions.may(i, "transfer-host")) extra.addComponents(
       new ButtonBuilder().setCustomId(id("refresh")).setLabel("Refresh").setStyle(ButtonStyle.Secondary));
+    if (this.actions.lastfm) extra.addComponents(new ButtonBuilder().setCustomId(id("lastfm")).setLabel("Last.fm").setStyle(ButtonStyle.Secondary));
     if (extra.components.length) components.push(extra);
     if (this.actions.may(i, "transfer-host")) components.push(new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
@@ -208,6 +210,8 @@ export class MusicDashboard {
           await i.update(frame);
           if (this.panels.get(panel.actor) === panel) panel.guards = guards;
         } finally { panel.busy = false; }
+      } else if (i.isButton() && action === "lastfm" && this.actions.lastfm) {
+        await this.actions.lastfm(i);
       } else if (i.isButton() && action === "albums" && this.actions.browse && !panel.busy && this.canRun(i,panel,"search")) {
         panel.busy = true;
         try { await this.actions.browse(i); } finally { panel.busy = false; }
