@@ -14,14 +14,19 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register /music globally for guild installations and /help in the configured Archive guild. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for help (including the owner).
+Invite the bot with bot and applications.commands scopes. Administrator permission is not required. Enable Message Content Intent for autoresponses; other features continue operating without it. Run `bun run start` to register /music globally for guild installations and /help in the configured Archive guild. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for help and autoresponse configuration (including the owner).
 
 ## Commands
 
 - `/help`: display the private command guide.
 - `/music`: private music controls in any guild where NamBot is installed.
+- `/autoresponse`: private allowlisted dashboard for that server’s independent text triggers.
 
 Server administration is performed outside Discord. Retired commands and stale controls are rejected. YouTube Music playback notices appear only in the active voice channel's chat. Local library playback is retired.
+
+## Autoresponses
+
+Only users in the existing private GUILD_MEMBER_IDS allowlist may configure rules, and only in the actual guild installation. Up to ten rules per guild are stored locally in state/autoresponse-v2.sqlite, with 80-character triggers and 250-character responses. New human messages in ordinary guild text channels match the entire trigger, case-insensitively after trimming. NamBot sends a new message, not a reply; all automatic mentions and link previews are disabled. A two-second guild cooldown prevents floods. DMs, bots, webhooks, system messages and threads are ignored. No incoming messages are stored, logged or fetched from history. Enable Message Content Intent in the Developer Portal and restart if automatic sending is inactive.
 
 ## Presence
 

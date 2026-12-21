@@ -1,4 +1,5 @@
 import { guildMembers, guildCommandAllowed } from "./auth";
+import { Autoresponse, Rules, PREFIX } from "./autoresponse";
 import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
@@ -13,10 +14,21 @@ const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const members=guildMembers(owner,Bun.env.GUILD_MEMBER_IDS);
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
-const retiredCommands = new Set(["owner","status","autoresponse","voice-suggestions"]);
+const retiredCommands = new Set(["owner","status","voice-suggestions"]);
 const commands = [new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")];
 let activity: string = nextActivity();
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+// Check the application's privileged intent flags before requesting message content.
+const messageContentEnabled = await (async()=>{
+  try {
+    const result=await fetch("https://discord.com/api/v10/applications/@me",{headers:{Authorization:"Bot "+token}, signal:AbortSignal.timeout(8000)});
+    if(!result.ok)return false;
+    const app=await result.json() as {flags?:number};
+    return !!((app.flags??0)&((1<<18)|(1<<19)));
+  } catch {return false;}
+})();
+const rules=new Rules();
+const autoresponse=new Autoresponse(rules,members,messageContentEnabled);
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates,...(messageContentEnabled?[GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent]:[])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
 const music=new MusicRuntime(client,owner);
@@ -57,12 +69,14 @@ presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
-    // Only music is globally available, and only in a guild installation.
+    // Music and autoresponse are global guild-install commands.
     for (const [, command] of await app.commands.fetch()) {
-      if(command.name!=="music"||command.type!==ApplicationCommandType.ChatInput)await command.delete();
+      if(!["music","autoresponse"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
     }
     await app.commands.create(new SlashCommandBuilder().setName("music")
       .setDescription("Open your private music dashboard")
+      .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
+    await app.commands.create(new SlashCommandBuilder().setName("autoresponse").setDescription("Manage this server’s autoresponses")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     const target = await c.guilds.fetch(guild);
     for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
@@ -77,14 +91,19 @@ client.once(Events.ClientReady, async c=>{
     }
     void checkStartupNotice();
     rotatePresence();
-    log("info", "ready", {scope:"guild music; archive help"});
+    log("info", "ready", {scope:"guild music and autoresponse; archive help; message content "+(messageContentEnabled?"enabled":"disabled")});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide. Replies are private.";
-const privateGuildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.";
+const privateGuildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
+client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));});
 client.on(Events.InteractionCreate, async i=>{
+  if((i.isChatInputCommand()&&i.commandName==="autoresponse")||((i.isButton()||i.isModalSubmit()||i.isStringSelectMenu())&&i.customId.startsWith(PREFIX))){
+    await autoresponse.handle(i).catch(()=>log("warn","autoresponse_action_failed"));
+    return;
+  }
   if(i.isAutocomplete()){ if(i.commandName==="music")await i.respond([]).catch(()=>{}); return; }
   if((i.isButton()||i.isStringSelectMenu())&&i.customId.startsWith("music-album:")){
     await i.reply(privateReply("Local album browsing has been retired. Open /music for YouTube Music.")).catch(()=>{});
@@ -137,6 +156,6 @@ client.on(Events.VoiceStateUpdate, (_oldState, state) => {
   music.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id);
 });
 client.on(Events.GuildDelete,g=>music.removeGuild(g.id));
-for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();client.destroy();process.exit(0);});
+for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();rules.close();client.destroy();process.exit(0);});
 log("info", "startup");
 try { await client.login(token); } catch { log("error", "login_failed"); client.destroy(); process.exit(1); }
