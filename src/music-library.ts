@@ -15,7 +15,7 @@ type Tags = {
   durationSeconds?: number; year?: number; disc?: number; trackNumber?: number;
   taggedDate?: string; releaseDate?: string; recordedDate?: string; originalReleaseDate?: string;
 };
-export type Track = Tags & { id: string; label: string; path: string; format: string };
+export type Track = Tags & { id: string; label: string; path: string; format: string; source?: "youtube" | "jellyfin"; videoId?: string };
 
 function within(root: string, target: string) {
   const below = relative(root, target);
@@ -23,6 +23,7 @@ function within(root: string, target: string) {
 }
 
 export async function validateTrack(root: string, track: Track) {
+  if (track.source === "youtube") throw new Error("track_unavailable");
   const file = await realpath(track.path);
   if (!within(await realpath(root), file) || !(await stat(file)).isFile()) throw new Error("track_unavailable");
   return file;

@@ -23,7 +23,7 @@ export class MusicQueueStore {
     if (!Array.isArray(tracks) || tracks.length > MAX_QUEUE || !tracks.every(t =>
       t && typeof t === "object" && typeof t.id === "string" && /^[a-f0-9]{12}$/.test(t.id) &&
       typeof t.label === "string" && typeof t.path === "string" &&
-      typeof t.format === "string" && Object.values(INPUT_FORMATS).includes(t.format))) {
+      (t.source === undefined || t.source === "jellyfin") && typeof t.format === "string" && Object.values(INPUT_FORMATS).includes(t.format))) {
       throw new Error("invalid_saved_music_queue");
     }
     return tracks as Track[];

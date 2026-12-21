@@ -2,28 +2,16 @@ import { guildMembers, guildCommandAllowed } from "./auth";
 import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
 import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
-import { fileURLToPath } from "node:url";
-import { MusicQueueStore } from "./music-queue-store";
-import { MusicCommands, isGuardedMusicAction, musicCommand } from "./music-command";
-import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
-import { MusicDashboard } from "./music-dashboard";
-import { MusicAlbumSearch } from "./music-album-search";
-import { musicPayload } from "./music-reply";
+import { musicCommand } from "./music-command";
+import { MusicRuntime } from "./music-runtime";
 import { Cooldowns } from "./cooldown";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, escapeMarkdown, Events, GatewayIntentBits, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
+import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const members=guildMembers(owner,Bun.env.GUILD_MEMBER_IDS);
-const musicScope={owner,guild};
-const musicRoot = Bun.env.JELLYFIN_MUSIC_DIR;
-const musicStore = musicRoot ? new MusicQueueStore(
-  fileURLToPath(new URL("../state/music-queue.sqlite", import.meta.url)),
-  JSON.stringify([owner,guild,musicRoot]),
-) : undefined;
-const music = new MusicCommands(musicRoot, musicStore);
 const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const retiredCommands = new Set(["owner","status","autoresponse","voice-suggestions"]);
 const commands = [new SlashCommandBuilder().setName("help").setDescription("Learn how to use NamBot")];
@@ -31,35 +19,7 @@ let activity: string = nextActivity();
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
-const activeVoiceChat=resolveVoiceChat(client,guild,musicPayload);
-music.voice.onTrackPlaying=async (track,chat)=>{
-  await postNowPlaying(chat,activeVoiceChat,()=>music.playingNotice(track));
-};
-const musicAlbumSearch=new MusicAlbumSearch(guild,{
-  may:i=>music.may(i,musicScope,"search"),
-  load:i=>music.loadAlbums(i,musicScope),
-  cached:i=>music.cachedAlbums(i,musicScope),
-  detail:(i,id)=>music.albumTrackDetail(i,musicScope,id),
-  cover:async(i,id)=>{
-    const card=await music.albumTrackDetail(i,musicScope,id);
-    const image=card?.embeds?.[0]?.image;
-    return image&&card?.files?.length?{image,files:card.files}:undefined;
-  },
-  queueGuard:i=>music.albumQueueGuard(i,musicScope),
-  add:(i,id,expected,valid)=>music.addAlbumTrack(i,musicScope,id,expected,valid),
-});
-const musicDashboard=new MusicDashboard(guild,{
-  mayOpen:i=>music.may(i,musicScope,"dashboard"),
-  may:(i,action)=>music.may(i,musicScope,action),
-  guard:(_i,action)=>music.guard(action),
-  browse:i=>musicAlbumSearch.show(i),
-  status:()=>{const {current,queue}=music.voice.snapshot();return (current?"**Playing:** "+escapeMarkdown(current.label).slice(0,180):"**"+(music.voice.channelId?"Connecting / idle":"Not playing")+"**")+"\n**Upcoming:** "+queue.length+" track(s)";},
-  find:(i,query)=>music.find(i,musicScope,query),
-  run:(i,request,expected)=>{
-    const guarded=isGuardedMusicAction(request.action);
-    return music.execute(i,musicScope,request,guarded?{expected}:undefined);
-  },
-});
+const music=new MusicRuntime(client,owner);
 function rotatePresence() {
   if (!client.isReady()) return;
   activity = nextActivity(activity);
@@ -97,8 +57,13 @@ presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
   try {
     const app = await c.application.fetch();
-    // This application is guild-only. Remove previous global registrations we own.
-    for (const [, command] of await app.commands.fetch()) await command.delete();
+    // Only music is globally available, and only in a guild installation.
+    for (const [, command] of await app.commands.fetch()) {
+      if(command.name!=="music"||command.type!==ApplicationCommandType.ChatInput)await command.delete();
+    }
+    await app.commands.create(new SlashCommandBuilder().setName("music")
+      .setDescription("Open your private music dashboard")
+      .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     const target = await c.guilds.fetch(guild);
     for (const [, command] of await target.commands.fetch()) if (command.name === "ephemeral") await command.delete();
     for (const command of commands) await target.commands.create(command.toJSON());
@@ -112,26 +77,21 @@ client.once(Events.ClientReady, async c=>{
     }
     void checkStartupNotice();
     rotatePresence();
-    log("info", "ready", {scope:"guild"});
+    log("info", "ready", {scope:"guild music; archive help"});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide. Replies are private.";
-const privateGuildHelp = "\n**/music** — Open the private dashboard for playback, search, albums, queue, resume, skip, stop and host transfer.";
+const privateGuildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.InteractionCreate, async i=>{
   if(i.isAutocomplete()){ if(i.commandName==="music")await i.respond([]).catch(()=>{}); return; }
   if((i.isButton()||i.isStringSelectMenu())&&i.customId.startsWith("music-album:")){
-    try{await musicAlbumSearch.handle(i);}
-    catch{
-      log("warn","music_album_search_action_failed");
-      if(i.deferred||i.replied)await i.followUp(privateReply("Unable to load that selection.")).catch(()=>{});
-      else await i.reply(privateReply("Unable to load that selection.")).catch(()=>{});
-    }
+    await i.reply(privateReply("Local album browsing has been retired. Open /music for YouTube Music.")).catch(()=>{});
     return;
   }
   if(i.isChatInputCommand()&&i.commandName==="music"){
-    try{await musicDashboard.show(i);}
+    try{if(i.guildId)await music.forGuild(i.guildId).dashboard.show(i);else await i.reply(privateReply("Not authorized."));}
     catch{
       log("warn","music_dashboard_unavailable");
       if(!i.replied&&!i.deferred)await i.reply(privateReply("Unable to open the music dashboard.")).catch(()=>{});
@@ -139,7 +99,7 @@ client.on(Events.InteractionCreate, async i=>{
     return;
   }
   if((i.isButton()||i.isModalSubmit()||i.isStringSelectMenu()||i.isUserSelectMenu())&&i.customId.startsWith("music-dashboard:")){
-    try{await musicDashboard.handle(i);}
+    try{if(i.guildId)await music.forGuild(i.guildId).dashboard.handle(i);else await i.reply(privateReply("Not authorized."));}
     catch{
       log("warn","music_dashboard_action_failed");
       if(i.deferred||i.replied)await i.editReply({content:"Music control couldn’t finish.",allowedMentions:mentions}).catch(()=>{});
@@ -174,8 +134,9 @@ client.on(Events.InteractionCreate, async i=>{
   }
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
-  music.voice.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id);
+  music.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id);
 });
-for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.voice.shutdown();client.destroy();process.exit(0);});
+client.on(Events.GuildDelete,g=>music.removeGuild(g.id));
+for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();client.destroy();process.exit(0);});
 log("info", "startup");
 try { await client.login(token); } catch { log("error", "login_failed"); client.destroy(); process.exit(1); }

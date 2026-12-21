@@ -24,6 +24,7 @@ export interface MusicDashboardActions {
   guard(i: MusicDashboardInteraction, action: Guarded): MusicDashboardGuard;
   browse?(i: ButtonInteraction): Promise<void>;
   status?(i: MusicDashboardInteraction): string;
+  sourceLabel?:string;
   find(i: MusicDashboardInteraction, query: string): readonly Choice[] | Promise<readonly Choice[]>;
   run(i: MusicDashboardInteraction, request: MusicDashboardRequest, expected?: MusicDashboardGuard): MusicReply | Promise<MusicReply>;
 }
@@ -111,7 +112,7 @@ export class MusicDashboard {
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
     const status = this.actions.may(i, "queue") ? this.actions.status?.(i) : undefined;
     return { embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
-      .setDescription([status, "Only you can use this panel. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
+      .setDescription([this.actions.sourceLabel?"**Source:** "+this.actions.sourceLabel:undefined,status, "Only you can use this panel. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
       components, allowedMentions: mentions };
   }
 
@@ -167,12 +168,14 @@ export class MusicDashboard {
     const allowed = () => this.canRun(i, panel, action);
     const unavailable = () => i.editReply({ content: "This music control is unavailable.", allowedMentions: mentions });
     if (!allowed()) { await unavailable(); return; }
-    const found = await this.actions.find(i, query);
+    let found:readonly Choice[];
+    try{found=await this.actions.find(i, query);}
+    catch{await i.editReply({content:"Music search is temporarily unavailable. Try again shortly.",allowedMentions:mentions});return;}
     if (!allowed()) { await unavailable(); return; }
     const offered = found.slice(0, 25).filter(choice => /^[a-f0-9]{12}$/.test(choice.value) &&
       choice.name.length >= 1 && choice.name.length <= 100);
     if (!offered.length) {
-      await i.editReply({ content: "No local tracks matched. Try another title or artist.", allowedMentions: mentions });
+      await i.editReply({ content: "No tracks matched. Try another title or artist.", allowedMentions: mentions });
       return;
     }
     if (!this.canRun(i, panel, "play")) {

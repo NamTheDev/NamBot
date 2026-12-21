@@ -14,14 +14,14 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register help and music only in the configured guild. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for help (including the owner).
+Invite the bot with bot and applications.commands scopes. No privileged intents or Administrator permission are required. Run `bun run start` to register /music globally for guild installations and /help in the configured Archive guild. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for help (including the owner).
 
 ## Commands
 
 - `/help`: display the private command guide.
-- `/music`: private music controls in the configured guild.
+- `/music`: private music controls in any guild where NamBot is installed.
 
-Server administration is performed outside Discord. Retired commands and stale controls are rejected. Music playback notices appear only in the active voice channel's chat. Only authorized callers can use commands; Administrator is not a bypass.
+Server administration is performed outside Discord. Retired commands and stale controls are rejected. YouTube Music playback notices appear only in the active voice channel's chat. Local library playback is retired.
 
 ## Presence
 
@@ -45,29 +45,15 @@ Commit messages must follow [commit_message_format.txt](commit_message_format.tx
 
 ### Security
 
-Help has a one-second cooldown. Music retains its existing authorization and control safeguards. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
+Help has a one-second cooldown. Music is guild-scoped and voice-host-controlled. Authorization checks derive from the actual guild installation; help remains separately restricted. CI pins actions to immutable commits and checks dependencies with Bun audit. Discord Administrator is unnecessary; existing guild roles must be changed by an authorized administrator.
 
-## Local Jellyfin music
+## Music
 
-Set `JELLYFIN_MUSIC_DIR` in NamBot’s local `.env` to the absolute host path of the Jellyfin Music folder. The NamBot account needs read/traverse access, and `ffmpeg` with `libopus` must be on the service PATH. No Jellyfin API key is needed.
+Install `yt-dlp` and `ffmpeg` with libopus support. Install Python dependencies in an independent virtual environment: `python3 -m venv /path/to/venv`, then `/path/to/venv/bin/python -m pip install -r requirements-music.txt`. Set `YTMUSIC_PYTHON` in the private .env to that Python executable. YouTube Music uses public song metadata from ytmusicapi, a validated video ID, and an audio-only yt-dlp pipe to Ogg Opus FFmpeg output for Discord. Nothing is downloaded to a persistent media file; no cookies, credentials or arbitrary media URLs are accepted.
 
-The configured owner runs normal music commands in the configured Discord server. A transferred host can use host transfer, not owner playback controls. The guild-installed bot needs View Channel, Connect, and Speak in a regular voice channel.
+YouTube Music is the only active source for every user in every installed guild. No local library, source selector, private media, or former Jellyfin SQLite queue is loaded. The former local implementation and its regression fixtures are retained as historical code but are not exposed through the production guild runtime.
 
-Run **`/music`** to open the private dashboard. No music subcommands are registered.
-- **Play / Search:** enter a song, artist or album in a modal, then select a track to play or queue.
-- **Albums:** browse album and track dropdowns, view metadata and cover art, then choose Add to queue.
-- **Queue / Resume / Skip / Stop:** view, resume, advance or clear playback.
-- **Refresh:** update the dashboard status and refresh stale playback controls.
-- **Transfer music host:** choose another human in the same voice channel; available only to the current host. This does not transfer owner privileges.
-
-The dashboard is bound to the actor, guild, channel and message. Reopening replaces that person's previous panel. Only the owner has normal playback controls; a transferred host can transfer hosting. If Discord dismisses the panel or NamBot restarts, run `/music` again.
-
-Play and queue confirmations put available artist, album, duration and track metadata in a Markdown embed description, with a full-size local cover when available. The album browser and Queue use Markdown descriptions too. A selected Search track has labeled metadata, including available release, recorded and tagged dates, album artist, genre and composer, plus its local cover when available. Dates are preserved only as tagged: the server never treats a file’s creation timestamp as a music date. Track IDs remain available as an optional way to select an exact result. All music slash and dashboard replies are private. Once a track actually starts, including queued tracks, NamBot posts Now Playing only in the active regular voice channel’s text chat if it can view and send messages there. It never posts to a fallback channel.
-
-The queue holds 25 upcoming tracks and is saved to private local SQLite (`state/music-queue.sqlite`, excluded from Git). It survives shutdown, restart and unexpected voice connection loss. The currently dequeued track is not saved or resumed mid-song. No automatic voice join occurs: use the dashboard Resume button to resume the saved order, or Play to start a selected track before saved entries. Stop clears the saved queue, as does the playback host leaving. Saved entries still undergo local file validation before playback. NamBot disconnects 30 seconds after the queue drains, or when the current playback host leaves the voice channel. Files are read-only; hidden entries, symlinks, arbitrary paths, and remote URLs are not accepted.
-
-
-NamBot joins self-deafened: it plays music but does not listen to voice chat.
+Run **`/music`** to open the private dashboard. No subcommands are registered. Play/Search offers a private track picker, Queue shows upcoming tracks, Resume restarts a queued session if available, Skip/Stop are host-controlled during playback, Refresh updates status, and Transfer music host requires another human in the same voice room. Only one playback session per guild and up to four simultaneous streams across the bot. Queues are per guild, memory-only, limited to 25 upcoming tracks; no automatic join, idle disconnect after 30 seconds. Host departure ends playback. NamBot joins self-deafened and uses only View Channel, Connect, Speak (plus optional Send Messages/Embed Links/Attach Files for public now-playing notices).
 
 ## Homeserver operations
 
