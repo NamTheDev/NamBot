@@ -32,7 +32,8 @@ const autoresponse=new Autoresponse(rules,members,messageContentEnabled);
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates,...(messageContentEnabled?[GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent]:[])],
   makeCache: Options.cacheWithLimits({...Options.DefaultMakeCacheSettings, MessageManager:0}),
   presence:codePresence(activity) });
-const lastfm=new LastFm(Bun.env.LASTFM_API_KEY,Bun.env.LASTFM_API_SECRET);
+let lastfm:LastFm|undefined;
+try{lastfm=new LastFm();}catch{log("warn","lastfm_unavailable");}
 const music=new MusicRuntime(client,owner,lastfm);
 function rotatePresence() {
   if (!client.isReady()) return;
@@ -103,7 +104,7 @@ const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));});
 client.on(Events.InteractionCreate, async i=>{
-  if(i.isButton()&&i.customId.startsWith(LASTFM_PREFIX)){await lastfm.handle(i).catch(()=>log("warn","lastfm_action_failed"));return;}
+  if(i.isButton()&&i.customId.startsWith(LASTFM_PREFIX)){await lastfm?.handle(i).catch(()=>log("warn","lastfm_action_failed"));return;}
   if((i.isChatInputCommand()&&i.commandName==="autoresponse")||((i.isButton()||i.isModalSubmit()||i.isStringSelectMenu())&&i.customId.startsWith(PREFIX))){
     await autoresponse.handle(i).catch(()=>log("warn","autoresponse_action_failed"));
     return;
@@ -159,6 +160,6 @@ client.on(Events.VoiceStateUpdate, (_oldState, state) => {
   music.voiceStateChanged(state.guild.id,state.id,state.channelId,client.user?.id,state.deaf);
 });
 client.on(Events.GuildDelete,g=>music.removeGuild(g.id));
-for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();lastfm.shutdown();rules.close();client.destroy();process.exit(0);});
+for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,()=>{log("info", "shutdown", {signal});music.shutdown();lastfm?.shutdown();rules.close();client.destroy();process.exit(0);});
 log("info", "startup");
 try { await client.login(token); } catch { log("error", "login_failed"); client.destroy(); process.exit(1); }

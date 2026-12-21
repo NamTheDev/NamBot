@@ -1,4 +1,4 @@
-import { escapeMarkdown, type Client, type ButtonInteraction } from "discord.js";
+import { escapeMarkdown, type Client } from "discord.js";
 import { MusicCommands, isGuardedMusicAction, type MusicScope } from "./music-command";
 import { MusicDashboard } from "./music-dashboard";
 import { YouTubeMusicLibrary } from "./music-youtube";
