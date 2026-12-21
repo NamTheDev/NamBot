@@ -32,6 +32,11 @@ export function musicContextAllowed(i:MusicSurface,scope:MusicScope):boolean {
     i.channel?.guildId===scope.guild&&i.channel.id===i.channelId&&
     (!i.isChatInputCommand()||i.commandGuildId===scope.guild||(scope.publicMusic===true&&i.commandGuildId===null));
 }
+export const JOIN_VOICE_PROMPT="Join a voice channel before using music controls.";
+export function musicVoiceIssue(i:MusicSurface):string|undefined {
+  if(!i.inCachedGuild()||i.guild.voiceStates.cache.get(i.user.id)?.channel?.type!==ChannelType.GuildVoice)
+    return JOIN_VOICE_PROMPT;
+}
 type CommandOptions=VoiceOptions&{library?:MusicLibrary;youtube?:YouTubeMusicLibrary};
 type Guarded=Readonly<{expected:string|number|symbol|undefined}>;
 const reply=(content:string,visible=false):MusicReply=>({content,visible});
@@ -120,12 +125,14 @@ export class MusicCommands {
 
   private async playTrack(i:MusicSurface,scope:MusicScope,track:Track,
     valid?:()=>boolean,resume=false):Promise<PlayResult>{
+    if(scope.publicMusic&&this.may(i,scope,"dashboard")&&musicVoiceIssue(i))return playFailure(JOIN_VOICE_PROMPT);
     if(!this.may(i,scope,"play")||!i.inCachedGuild())return playFailure("Not authorized.");
     const stale=()=>playFailure("Playback changed. Reopen this track before adding it.");
     if(valid&&!valid())return stale();
     const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
     if(channel?.type!==ChannelType.GuildVoice)return playFailure("Join a regular voice channel first.");
     const me=i.guild.members.me??await i.guild.members.fetchMe().catch(()=>null);
+    if(scope.publicMusic&&musicVoiceIssue(i))return playFailure(JOIN_VOICE_PROMPT);
     if(!this.may(i,scope,"play"))return playFailure("Not authorized.");
     if(valid&&!valid())return stale();
     const current=i.guild.voiceStates.cache.get(i.user.id)?.channel;
@@ -181,9 +188,9 @@ export class MusicCommands {
   }
 
   async find(i:MusicSurface,scope:MusicScope,query:string){
-    if(!this.may(i,scope,"search")||!query.trim()||query.length>120)return [];
+    if(!this.may(i,scope,"search")||(scope.publicMusic&&musicVoiceIssue(i))||!query.trim()||query.length>120)return [];
     const tracks=await this.search(query);
-    return this.may(i,scope,"search")?musicChoices(tracks,this.source==="youtube"?"":query):[];
+    return this.may(i,scope,"search")&&(!scope.publicMusic||!musicVoiceIssue(i))?musicChoices(tracks,this.source==="youtube"?"":query):[];
   }
 
   async run(i:ChatInputCommandInteraction,scope:MusicScope,guarded?:Guarded):Promise<MusicReply>{
@@ -193,6 +200,7 @@ export class MusicCommands {
 
   async execute(i:MusicSurface,scope:MusicScope,request:MusicRequest,guarded?:Guarded):Promise<MusicReply>{
     const kind=request.action;
+    if(scope.publicMusic&&this.may(i,scope,"dashboard")&&musicVoiceIssue(i))return reply(JOIN_VOICE_PROMPT);
     if(!this.may(i,scope,kind)||!i.inCachedGuild())return reply("Not authorized.");
     const fresh=()=>!guarded||this.guard(kind)===guarded.expected;
     if(!fresh())return reply("Playback changed before the command ran. Try again.");
@@ -205,6 +213,7 @@ export class MusicCommands {
       if(!selected||selected.id!==id||selected.user.bot||selected.user.system){
         return reply("The target must be a member in the current voice channel.");
       }
+      if(scope.publicMusic&&musicVoiceIssue(i))return reply(JOIN_VOICE_PROMPT);
       if(!fresh()||!this.may(i,scope,kind)||this.voice.channelId!==channel||
         i.guild.voiceStates.cache.get(id)?.channelId!==channel||!this.voice.transferHost(i.user.id,id)){
         return reply("The host, track, or voice channel changed. Try again.");
@@ -241,6 +250,7 @@ export class MusicCommands {
     let tracks:Track[];
     try{tracks=await this.search(query);}
     catch{log("warn","music_library_unavailable");return reply(this.source==="youtube"?"YouTube Music is temporarily unavailable. Try again shortly.":"The local music library is unavailable.");}
+    if(scope.publicMusic&&musicVoiceIssue(i))return reply(JOIN_VOICE_PROMPT);
     if(!this.may(i,scope,kind))return reply("Not authorized.");
     const first=tracks[0];
     if(!first)return reply(this.source==="youtube"?"No YouTube Music tracks matched, or the result expired.":"No local tracks matched.");

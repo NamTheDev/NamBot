@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ApplicationIntegrationType, ChannelType, InteractionContextType, type ChatInputCommandInteraction, type VoiceChannel, type Client } from "discord.js";
-import { MusicCommands, musicContextAllowed } from "../../src/music-command";
+import { MusicCommands, musicContextAllowed, musicVoiceIssue, JOIN_VOICE_PROMPT } from "../../src/music-command";
 import { MusicRuntime } from "../../src/music-runtime";
 import { parseYouTubeSongs, YouTubeMusicLibrary, youtubeDlArgs, youtubeTrackId, isYouTubeTrack } from "../../src/music-youtube";
 import { MusicVoice, streamFfmpegArgs } from "../../src/music-voice";
@@ -9,14 +9,14 @@ const owner="111111111111111111", friend="222222222222222222", guest="3333333333
 const scope={owner,guild:"guild",publicMusic:true as const};
 const song={videoId:"aBcD_ef-123",title:"Song",artist:"Artist",album:"Album",durationSeconds:180};
 const track=parseYouTubeSongs([song])[0]!;
-function interaction(user:string,options:{guild?:string;install?:string;commandGuild?:string|null;voice?:string;bot?:boolean}={}){
+function interaction(user:string,options:{guild?:string;install?:string;commandGuild?:string|null;voice?:string;stage?:boolean;bot?:boolean}={}){
   const guild=options.guild??"guild";
   return {inCachedGuild:()=>true,isChatInputCommand:()=>true,guildId:guild,
     commandGuildId:options.commandGuild===undefined?null:options.commandGuild,context:InteractionContextType.Guild,
     authorizingIntegrationOwners:{[ApplicationIntegrationType.GuildInstall]:options.install??guild},
     channel:{id:"text",guildId:guild,type:ChannelType.GuildText},channelId:"text",
     user:{id:user,bot:options.bot??false},guild:{
-      voiceStates:{cache:new Map(options.voice?[[user,{channelId:options.voice}]]:[])},
+      voiceStates:{cache:new Map(options.voice?[[user,{channelId:options.voice,channel:{id:options.voice,type:options.stage?ChannelType.GuildStageVoice:ChannelType.GuildVoice}}]]:[])},
     }} as unknown as ChatInputCommandInteraction;
 }
 test("accepts global guild-installed music but rejects cross-guild, user-installed or bot actions",()=>{
@@ -38,7 +38,7 @@ test("all users can search YouTube and local source is disabled even for owner a
   const youtube=new MusicCommands(undefined,undefined,{source:"youtube",youtube:new YouTubeMusicLibrary(async()=>[song])});
   for(const id of [owner,friend,guest]){
     expect(youtube.may(interaction(id),scope,"search")).toBe(true);
-    expect((await youtube.find(interaction(id),scope,"artist song"))[0]?.value).toBe(track.id);
+    expect((await youtube.find(interaction(id,{voice:"voice"}),scope,"artist song"))[0]?.value).toBe(track.id);
   }
   expect(await youtube.loadAlbums(interaction(guest),scope)).toEqual([]);
 });
@@ -90,4 +90,19 @@ test("cross-source voice gate denies before joining and rejects local track on n
   const v=new MusicVoice(undefined,undefined,{source:"youtube",blocked:()=>true});
   expect(await v.enqueue({} as VoiceChannel,track,{host:guest})).toBe("other-channel");
   expect(await v.enqueue({} as VoiceChannel,{id:"a",label:"file",path:"/etc/passwd",format:"mp3"},{host:guest})).toBe("unavailable");
+});
+
+test("production music requires a regular voice channel before doing any work",async()=>{
+  let fetches=0;
+  const youtube=new MusicCommands(undefined,undefined,{source:"youtube",youtube:new YouTubeMusicLibrary(async()=>{fetches++;return [song];})});
+  for(const actor of [interaction(guest),interaction(guest,{voice:"stage",stage:true})]){
+    expect(musicVoiceIssue(actor)).toBe(JOIN_VOICE_PROMPT);
+    expect(youtube.may(actor,scope,"dashboard")).toBe(true);
+    expect(await youtube.find(actor,scope,"song")).toEqual([]);
+    for(const request of [{action:"play",query:"song"},{action:"search",query:"song"},{action:"resume"},{action:"queue"},{action:"skip"},{action:"stop"},{action:"transfer-host",target:friend}] as const)
+      expect((await youtube.execute(actor,scope,request)).content).toBe(JOIN_VOICE_PROMPT);
+  }
+  expect(fetches).toBe(0);
+  expect(musicVoiceIssue(interaction(guest,{voice:"voice"}))).toBeUndefined();
+  expect((await youtube.find(interaction(guest,{voice:"voice"}),scope,"song"))[0]?.value).toBe(track.id);
 });
