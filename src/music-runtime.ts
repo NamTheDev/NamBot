@@ -1,5 +1,5 @@
 import { escapeMarkdown, type Client } from "discord.js";
-import { MusicCommands, isGuardedMusicAction, type MusicScope } from "./music-command";
+import { MusicCommands, isGuardedMusicAction, musicVoiceIssue, type MusicScope } from "./music-command";
 import { MusicDashboard } from "./music-dashboard";
 import { YouTubeMusicLibrary } from "./music-youtube";
 import { postNowPlaying, resolveVoiceChat } from "./music-voice-chat";
@@ -39,6 +39,7 @@ export class MusicRuntime {
     const dashboard=new MusicDashboard(guild,{
       sourceLabel:"YouTube Music",
       lastfm:this.lastfm?i=>this.lastfm!.show(i):undefined,
+      voiceIssue:musicVoiceIssue,
       mayOpen:i=>youtube.may(i,scope,"dashboard"),may:(i,action)=>youtube.may(i,scope,action),
       guard:(_i,action)=>youtube.guard(action),
       status:()=>{

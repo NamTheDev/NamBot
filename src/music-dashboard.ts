@@ -20,6 +20,7 @@ export type MusicDashboardGuard = string | number | symbol | undefined;
 type Choice = { name: string; value: string };
 export interface MusicDashboardActions {
   mayOpen(i: MusicDashboardInteraction): boolean;
+  voiceIssue(i: MusicDashboardInteraction): string | undefined;
   may(i: MusicDashboardInteraction, action: Action): boolean;
   guard(i: MusicDashboardInteraction, action: Guarded): MusicDashboardGuard;
   browse?(i: ButtonInteraction): Promise<void>;
@@ -72,7 +73,7 @@ export class MusicDashboard {
   }
   private canRun(i: MusicDashboardInteraction, panel: Panel, action: Action) {
     return this.panels.get(panel.actor) === panel &&
-      this.open(i) && panel.actor === i.user.id && panel.channel === i.channelId && this.actions.may(i, action) &&
+      this.open(i) && panel.actor === i.user.id && panel.channel === i.channelId && !this.actions.voiceIssue(i) && this.actions.may(i, action) &&
       (!guarded(action) || Object.is(panel.guards[action], this.actions.guard(i, action)));
   }
 
@@ -114,7 +115,7 @@ export class MusicDashboard {
       new UserSelectMenuBuilder().setCustomId(id("transfer-host")).setPlaceholder("Transfer music host").setMinValues(1).setMaxValues(1)));
     const status = this.actions.may(i, "queue") ? this.actions.status?.(i) : undefined;
     return { embeds: [new EmbedBuilder().setTitle("Music dashboard").setColor(0xb4befe)
-      .setDescription([this.actions.sourceLabel?"**Source:** "+this.actions.sourceLabel:undefined,status, "Only the person who opened this dashboard can use its controls. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
+      .setDescription([this.actions.sourceLabel?"**Source:** "+this.actions.sourceLabel:undefined,status, this.actions.voiceIssue(i), "Only the person who opened this dashboard can use its controls. Refresh if playback changes, or reopen /music."].filter(Boolean).join("\n\n"))],
       components, allowedMentions: mentions };
   }
 
@@ -129,8 +130,8 @@ export class MusicDashboard {
     this.prune();
   }
 
-  private async deny(i: Component) {
-    await i.reply({ content: "This music control is unavailable. Open /music again or refresh your dashboard.",
+  private async deny(i: Component, message = "This music control is unavailable. Open /music again or refresh your dashboard.") {
+    await i.reply({ content: message,
       flags: MessageFlags.Ephemeral, allowedMentions: mentions });
   }
 
@@ -140,7 +141,7 @@ export class MusicDashboard {
     try {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       if (!this.canRun(i, panel, request.action)) {
-        await i.editReply({ content: "The host or playing track changed. Open /music again or refresh your dashboard.", allowedMentions: mentions });
+        await i.editReply({ content: this.actions.voiceIssue(i) ?? "The host or playing track changed. Open /music again or refresh your dashboard.", allowedMentions: mentions });
         return;
       }
       const expected = guarded(request.action) ? panel.guards[request.action] : undefined;
@@ -168,7 +169,7 @@ export class MusicDashboard {
     if (!query || query.length > 120) return this.deny(i);
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = () => this.canRun(i, panel, action);
-    const unavailable = () => i.editReply({ content: "This music control is unavailable.", allowedMentions: mentions });
+    const unavailable = () => i.editReply({ content: this.actions.voiceIssue(i) ?? "This music control is unavailable.", allowedMentions: mentions });
     if (!allowed()) { await unavailable(); return; }
     let found:readonly Choice[];
     try{found=await this.actions.find(i, query);}
@@ -203,6 +204,8 @@ export class MusicDashboard {
     if (kind === "panel") {
       const panel = this.panels.get(i.user.id);
       if (!panel || panel.token !== token || !this.matches(i, panel, panel.message)) { await this.deny(i); return true; }
+      const voiceIssue = this.actions.voiceIssue(i);
+      if (action !== "lastfm" && voiceIssue) { await this.deny(i, voiceIssue); return true; }
       if (i.isButton() && action === "refresh" && !panel.busy) {
         panel.busy = true;
         try {
@@ -227,6 +230,8 @@ export class MusicDashboard {
       await this.deny(i);
       return true;
     }
+    const voiceIssue = this.actions.voiceIssue(i);
+    if (voiceIssue) { await this.deny(i, voiceIssue); return true; }
     if (ticket.kind === "query" && i.isModalSubmit() && i.isFromMessage()) {
       this.tickets.delete(token!);
       await this.query(i, ticket);

@@ -46,10 +46,11 @@ const resultId = (payload: TestReply | undefined) => {
 };
 
 function setup() {
-  let browseCount=0, lastfmCount=0, stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0;
+  let browseCount=0, lastfmCount=0, stamp = Symbol("initial track and host"), allows=true, canPlay=true, onlyTransfer=false, findCount=0, inVoice=true;
   const calls: { request: MusicDashboardRequest; guard: unknown }[] = [];
   const reasons: MusicDashboardActions = {
     mayOpen: () => allows,
+    voiceIssue: () => inVoice ? undefined : "Join a voice channel before using music controls.",
     may: (_i, action) => allows && (!onlyTransfer || action === "transfer-host") && (action !== "play" || canPlay),
     guard: () => stamp,
     browse: async () => { browseCount++; },
@@ -68,6 +69,7 @@ function setup() {
     return event.seen;
   };
   return { open, hit, calls, browses:()=>browseCount,lastfm:()=>lastfmCount, finds: () => findCount, stamp: () => stamp, change: () => { stamp = Symbol("new track and host"); },
+    leave: () => { inVoice=false; }, join: () => { inVoice=true; },
     deny: () => { allows = false; }, denyPlay: () => { canPlay = false; }, transferOnly: () => { onlyTransfer = true; } };
 }
 
@@ -204,4 +206,35 @@ test("Last.fm configuration inherits the original dashboard requester guard",asy
  expect(f.lastfm()).toBe(0);
  await f.hit(mock({kind:"button",customId}));
  expect(f.lastfm()).toBe(1);
+});
+
+test("every music control requires voice, but Last.fm configuration does not",async()=>{
+  const f=setup(), view=await f.open(), payload=view.seen[0]?.payload;
+  f.leave();
+  for(const action of ["play","search","queue","skip","stop","resume","refresh","albums","transfer-host"]){
+    const r=await f.hit(mock({kind:action==="transfer-host"?"user":"button",customId:panelId(payload,action),values:[TARGET]}));
+    expect(r[0]?.payload?.content).toContain("Join a voice channel");
+    expect(r[0]?.payload?.flags).toBe(MessageFlags.Ephemeral);
+  }
+  await f.hit(mock({kind:"button",customId:panelId(payload,"lastfm")}));
+  expect(f.lastfm()).toBe(1);expect(f.calls).toHaveLength(0);expect(f.browses()).toBe(0);expect(f.finds()).toBe(0);
+  f.join();
+  expect((await f.hit(mock({kind:"button",customId:panelId(payload,"play")})))[0]?.kind).toBe("modal");
+});
+test("leaving voice after opening a modal, before selecting, or after acknowledgement is denied",async()=>{
+  const f=setup(), view=await f.open(), p=view.seen[0]?.payload;
+  const play=panelId(p,"play"), queue=panelId(p,"queue");
+  let modal=(await f.hit(mock({kind:"button",customId:play})))[0]?.modal?.custom_id;
+  f.leave();
+  let r=await f.hit(mock({kind:"modal",customId:modal}));
+  expect(r[0]?.payload?.content).toContain("Join a voice channel");expect(f.finds()).toBe(0);
+  f.join();modal=(await f.hit(mock({kind:"button",customId:play})))[0]?.modal?.custom_id;
+  r=await f.hit(mock({kind:"modal",customId:modal,responseId:"result"}));
+  const select=resultId(r[1]?.payload);
+  f.leave();
+  r=await f.hit(mock({kind:"string",customId:select,source:"result",values:["0"]}));
+  expect(r[0]?.payload?.content).toContain("Join a voice channel");expect(f.calls).toHaveLength(0);
+  f.join();
+  r=await f.hit(mock({kind:"button",customId:queue,afterDefer:f.leave}));
+  expect(r[1]?.payload?.content).toContain("Join a voice channel");expect(f.calls).toHaveLength(0);
 });
