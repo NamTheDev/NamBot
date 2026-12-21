@@ -94,6 +94,10 @@ export class MusicAlbumSearch {
   private readonly panels=new Map<string,Panel>();
   constructor(private readonly guild:string,private readonly actions:Actions){}
 
+  invalidate(actor:string){
+    for(const [key,panel] of this.panels)if(panel.actor===actor)this.panels.delete(key);
+  }
+
   private may(i:AlbumSearchInteraction){return i.guildId===this.guild&&this.actions.may(i);}
   private live(i:Component,panel:Panel,message=panel.message){
     return this.panels.get(panel.token)===panel&&i.user.id===panel.actor&&

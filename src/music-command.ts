@@ -3,7 +3,8 @@ import { ApplicationIntegrationType, ChannelType, escapeMarkdown, InteractionCon
 import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction, StringSelectMenuInteraction, UserSelectMenuInteraction } from "discord.js";
 import { MusicLibrary } from "./music-library";
 import type { Track } from "./music-library";
-import { MusicVoice } from "./music-voice";
+import { MusicVoice, type VoiceOptions } from "./music-voice";
+import { YouTubeMusicLibrary, type MusicSource } from "./music-youtube";
 import type { MusicQueueStore } from "./music-queue-store";
 import { musicChoices } from "./music-autocomplete";
 import { log } from "./logger";
@@ -23,8 +24,15 @@ export type MusicRequest =
   {action:"queue"|"skip"|"stop"|"resume"}|
   {action:"transfer-host";target:string};
 export type MusicAction=MusicRequest["action"]|"dashboard";
-export type MusicScope=Readonly<{owner:string;guild:string}>;
+export type MusicScope=Readonly<{owner:string;guild:string;sourceUsers?:readonly string[];sourceSelected?:(user:string,source:MusicSource)=>boolean}>;
 export type MusicSurface=ChatInputCommandInteraction|ButtonInteraction|ModalSubmitInteraction|StringSelectMenuInteraction|UserSelectMenuInteraction;
+export function musicContextAllowed(i:MusicSurface,scope:MusicScope):boolean {
+  return i.inCachedGuild()&&i.guildId===scope.guild&&i.context===InteractionContextType.Guild&&
+    i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]===scope.guild&&!i.user.bot&&
+    i.channel?.guildId===scope.guild&&i.channel.id===i.channelId&&
+    (!i.isChatInputCommand()||i.commandGuildId===scope.guild||(scope.sourceUsers!==undefined&&i.commandGuildId===null));
+}
+type CommandOptions=VoiceOptions&{library?:MusicLibrary;youtube?:YouTubeMusicLibrary};
 type Guarded=Readonly<{expected:string|number|symbol|undefined}>;
 const reply=(content:string,visible=false):MusicReply=>({content,visible});
 type PlayResult={reply:MusicReply;added:boolean};
@@ -58,26 +66,36 @@ function slashMusicRequest(i:ChatInputCommandInteraction):MusicRequest|undefined
 export class MusicCommands {
   private readonly library: MusicLibrary;
   readonly voice: MusicVoice;
-  constructor(root: string | undefined, store?: MusicQueueStore) {
-    this.library = new MusicLibrary(root);
-    this.voice = new MusicVoice(root, store);
-    this.library.warm();
+  readonly source:MusicSource;
+  constructor(root: string | undefined, store?: MusicQueueStore, private readonly options:CommandOptions={}) {
+    this.source=options.source??"jellyfin";
+    this.library = options.library??new MusicLibrary(root);
+    this.voice = new MusicVoice(root, store,options);
+    if(this.source==="jellyfin"&&!options.library)this.library.warm();
+  }
+  private search(query:string) {
+    if(this.source==="youtube"){
+      if(!this.options.youtube)throw Error("youtube_not_configured");
+      return this.options.youtube.search(query);
+    }
+    return this.library.search(query);
   }
 
   autocomplete(query:string){
+    if(this.source==="youtube")return [];
     this.library.warm();
     return musicChoices(this.library.cachedTracks(),query);
   }
 
   async loadAlbums(i:MusicSurface,scope:MusicScope):Promise<readonly Track[]>{
-    if(!this.may(i,scope,"search"))return [];
+    if(this.source!=="jellyfin"||!this.may(i,scope,"search"))return [];
     if(!this.library.cachedTracks().length)await this.library.search("");
     else this.library.warm();
     return this.cachedAlbums(i,scope);
   }
 
   cachedAlbums(i:MusicSurface,scope:MusicScope):readonly Track[]{
-    return this.may(i,scope,"search")?this.library.cachedTracks():[];
+    return this.source==="jellyfin"&&this.may(i,scope,"search")?this.library.cachedTracks():[];
   }
 
   async albumTrackDetail(i:MusicSurface,scope:MusicScope,id:string):Promise<MusicReply|undefined>{
@@ -117,8 +135,11 @@ export class MusicCommands {
     if(!me||!current.permissionsFor(me).has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak])){
       return playFailure("I need View Channel, Connect, and Speak in your voice channel.");
     }
+    if(this.options.allowedRoom&&!this.options.allowedRoom(current))
+      return playFailure("Jellyfin playback requires a voice room containing only the music-source whitelist and NamBot.");
+    if(this.options.blocked?.())return playFailure("Another music session is active or the stream limit was reached.");
     const status=await this.voice.enqueue(current,track,resume ? {host:i.user.id,resume:true} : {host:i.user.id});
-    const root=this.library.root;
+    const root=this.source==="jellyfin"?this.library.root:undefined;
     if(status==="started")return {reply:await present("Now playing: "+label(track),!valid,"playing",[track],{root}),added:true};
     if(status==="queued"){
       const position=this.voice.snapshot().queue.lastIndexOf(track)+1;
@@ -131,7 +152,7 @@ export class MusicCommands {
   }
 
   playingNotice(track:Track):Promise<MusicReply>{
-    const root=this.library.root;
+    const root=this.source==="jellyfin"?this.library.root:undefined;
     return present("Now playing: "+label(track),true,"playing",[track],root?{root}:{});
   }
 
@@ -142,15 +163,23 @@ export class MusicCommands {
   }
 
   may(i:MusicSurface,scope:MusicScope,action:MusicAction):boolean{
-    if(!i.inCachedGuild()||i.guildId!==scope.guild||i.context!==InteractionContextType.Guild||
-      i.authorizingIntegrationOwners[ApplicationIntegrationType.GuildInstall]!==scope.guild||i.user.bot||
-      i.channel?.guildId!==scope.guild||i.channel.id!==i.channelId||
-      (i.isChatInputCommand()&&i.commandGuildId!==scope.guild))return false;
+    if(!musicContextAllowed(i,scope)||!i.inCachedGuild())return false;
     const voiceChannel=this.voice.channelId;
-    const isHost=!!voiceChannel&&this.voice.hostId===i.user.id&&
-      i.guild.voiceStates.cache.get(i.user.id)?.channelId===voiceChannel;
-    if(action==="transfer-host")return isHost;
-    return i.user.id===scope.owner||(isHost&&action==="dashboard");
+    const actorChannel=i.guild.voiceStates.cache.get(i.user.id)?.channelId;
+    const sameRoom=!!voiceChannel&&actorChannel===voiceChannel;
+    const isHost=sameRoom&&this.voice.hostId===i.user.id;
+    if(scope.sourceUsers===undefined){
+      if(action==="transfer-host")return isHost;
+      return i.user.id===scope.owner||(isHost&&action==="dashboard");
+    }
+    if(scope.sourceSelected&&!scope.sourceSelected(i.user.id,this.source))return false;
+    if(this.source==="jellyfin"&&!scope.sourceUsers.includes(i.user.id))return false;
+    if(action==="dashboard"||action==="search")return true;
+    if(action==="transfer-host"||action==="skip")return isHost;
+    if(action==="stop")return voiceChannel?isHost:!!actorChannel;
+    if(action==="queue")return !voiceChannel||sameRoom;
+    if(action==="resume")return !voiceChannel&&!!actorChannel;
+    return action==="play"&&(!voiceChannel||sameRoom);
   }
 
   async find(i:MusicSurface,scope:MusicScope,query:string){
@@ -174,6 +203,7 @@ export class MusicCommands {
       if(!channel||!/^\d{17,20}$/.test(id)||id===i.user.id||i.guild.voiceStates.cache.get(id)?.channelId!==channel){
         return reply("Choose another person in the current voice channel.");
       }
+      if(this.source==="jellyfin"&&scope.sourceUsers&&!scope.sourceUsers.includes(id))return reply("Jellyfin hosts must be whitelisted.");
       const selected=i.guild.members.cache.get(id)??await i.guild.members.fetch(id).catch(()=>undefined);
       if(!selected||selected.id!==id||selected.user.bot||selected.user.system){
         return reply("The target must be a member in the current voice channel.");
@@ -184,8 +214,8 @@ export class MusicCommands {
       }
       return reply("Playback host transferred to <@"+id+">.",true);
     }
-    const access=MusicPolicy.music_access(bit(true),bit(!!this.library.root)).$;
-    if(access==="NoLibrary")return reply("The local music library isn’t configured.");
+    const access=MusicPolicy.music_access(bit(true),bit(this.source==="youtube"?!!this.options.youtube:!!this.library.root)).$;
+    if(access==="NoLibrary")return reply(this.source==="youtube"?"YouTube Music isn’t configured.":"The local music library isn’t configured.");
     if(access!=="MusicReady")return reply("Music is only available in the configured server.");
     if(kind==="resume"){
       if(this.voice.channelId)return reply("A playback session is already active.");
@@ -212,10 +242,11 @@ export class MusicCommands {
     const query=request.query.trim();
     if(!query||query.length>120)return reply("Enter a track title, artist, album, or track ID.");
     let tracks:Track[];
-    try{tracks=await this.library.search(query);}
-    catch{log("warn","music_library_unavailable");return reply("The local music library is unavailable.");}
+    try{tracks=await this.search(query);}
+    catch{log("warn","music_library_unavailable");return reply(this.source==="youtube"?"YouTube Music is temporarily unavailable. Try again shortly.":"The local music library is unavailable.");}
+    if(!this.may(i,scope,kind))return reply("Not authorized.");
     const first=tracks[0];
-    if(!first)return reply("No local tracks matched.");
+    if(!first)return reply(this.source==="youtube"?"No YouTube Music tracks matched, or the result expired.":"No local tracks matched.");
     const listing=choices(tracks)+(tracks.length>8?"\n+"+(tracks.length-8)+" more. Try a narrower search.":"");
     if(kind==="search")return present(listing,true,"search",tracks,{root:this.library.root});
     if(tracks.length>1)return reply("More than one match. Choose a track in the /music dashboard:\n"+listing);

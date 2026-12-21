@@ -10,6 +10,7 @@ import type { VoiceChannel } from "discord.js";
 import { validateTrack } from "./music-library";
 import type { Track } from "./music-library";
 import { log } from "./logger";
+import { isYouTubeTrack, mediaEnvironment, youtubeDlArgs, type MusicSource } from "./music-youtube";
 
 import { MAX_QUEUE, type MusicQueueStore } from "./music-queue-store";
 const IDLE_MS = 30_000;
@@ -20,6 +21,19 @@ export function ffmpegArgs(path: string, format: string) {
     "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", "96k", "-application", "audio", "-f", "opus", "pipe:1"];
 }
 
+export function streamFfmpegArgs() {
+  return ["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe",
+    "-i", "pipe:0", "-map", "0:a:0", "-map_metadata", "-1", "-vn", "-sn", "-dn",
+    "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", "96k", "-application", "audio",
+    "-t", "3600", "-f", "opus", "pipe:1"];
+}
+
+export type VoiceOptions = Readonly<{
+  source?: MusicSource;
+  blocked?: () => boolean;
+  allowedRoom?: (channel: VoiceChannel) => boolean;
+  allowedListener?: (user: string, bot: string | undefined) => boolean;
+}>;
 export type VoiceChatTarget = Readonly<{ guild: string; channel: string; valid():boolean }>;
 export type PlaybackRequest = Readonly<{ host: string; resume?: boolean }>;
 
@@ -37,6 +51,9 @@ type Session = {
   announced?: number;
   track?: Track;
   child?: ChildProcess;
+  fetcher?: ChildProcess;
+  startup?: ReturnType<typeof setTimeout>;
+  room?: VoiceChannel;
   idle?: ReturnType<typeof setTimeout>;
 };
 
@@ -51,7 +68,7 @@ export class MusicVoice {
   onTrackPlaying?: (track:Track,chat:VoiceChatTarget)=>Promise<void>;
   private pending: Track[];
   private pendingGuard?: symbol;
-  constructor(private readonly root: string | undefined, private readonly store?: MusicQueueStore) {
+  constructor(private readonly root: string | undefined, private readonly store?: MusicQueueStore, private readonly options: VoiceOptions = {}) {
     this.pending = store?.load() ?? [];
     if (this.pending.length) this.pendingGuard = Symbol();
   }
@@ -94,11 +111,17 @@ export class MusicVoice {
 
   voiceStateChanged(guild:string,user:string,channel:string|null,bot:string|undefined){
     const s=this.session;
-    if(s?.guild===guild&&(user===s.host||user===bot)&&channel!==s.channel)this.stop(user===s.host);
+    if(s?.guild!==guild)return;
+    if((user===s.host||user===bot)&&channel!==s.channel){this.stop(user===s.host);return;}
+    if(channel===s.channel&&this.options.allowedListener&&!this.options.allowedListener(user,bot))this.stop(false);
   }
 
   async enqueue(channel:VoiceChannel,track:Track,request:PlaybackRequest):Promise<"started"|"queued"|"full"|"other-channel"|"unavailable"> {
-    if(!this.root||!request.host)return "unavailable";
+    const youtube=this.options.source==="youtube";
+    if((!youtube&&!this.root)||!request.host||youtube!==isYouTubeTrack(track)||track.source==="youtube"&&!youtube)
+      return "unavailable";
+    if(this.options.blocked?.())return "other-channel";
+    if(this.options.allowedRoom&&!this.options.allowedRoom(channel))return "unavailable";
     const {host}=request;
     let s = this.session;
     if (request.resume && (s || this.pending[0] !== track)) return "unavailable";
@@ -121,12 +144,16 @@ export class MusicVoice {
     if (!request.resume && !this.saveQueue(initial)) return "unavailable";
     const connection = joinVoiceChannel(playbackJoinOptions(channel));
     const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: initial, ready: false, generation: 0 };
+    s = { channel: channel.id, guild: channel.guild.id, host, hostGuard:Symbol(), connection, player, queue: initial, ready: false, generation: 0, room:channel };
     const current = s;
     this.session = current;
     player.on("error", () => log("warn", "music_player_error"));
     player.on("stateChange",(_old,state)=>{
-      if(state.status===AudioPlayerStatus.Playing)this.trackPlaying(current,state.resource.metadata);
+      if(state.status===AudioPlayerStatus.Playing){
+        if(current.startup)clearTimeout(current.startup);
+        current.startup=undefined;
+        this.trackPlaying(current,state.resource.metadata);
+      }
     });
     player.on(AudioPlayerStatus.Idle, () => {
       if (this.session !== current) return;
@@ -203,16 +230,22 @@ export class MusicVoice {
 
   private clearTrack(s: Session) {
     s.generation++;
-    const child = s.child;
+    const child = s.child, fetcher=s.fetcher;
+    if(s.startup)clearTimeout(s.startup);
+    s.startup=undefined;
     s.child = undefined;
+    s.fetcher=undefined;
     s.track = undefined;
     s.trackGuard=undefined;
     child?.kill("SIGKILL");
+    fetcher?.kill("SIGKILL");
   }
 
   private async advance(s: Session): Promise<boolean> {
     const root = this.root;
-    if (this.session !== s || s.track || !s.ready || !root) return false;
+    const youtube=this.options.source==="youtube";
+    if (this.session !== s || s.track || !s.ready || (!youtube&&!root)) return false;
+    if(this.options.allowedRoom&&(!s.room||!this.options.allowedRoom(s.room))){this.stop(false);return false;}
     if (s.idle) clearTimeout(s.idle);
     const track = s.queue[0];
     if (!track) {
@@ -231,9 +264,11 @@ export class MusicVoice {
     s.trackGuard=Symbol();
     const generation = ++s.generation;
     try {
-      const file = await validateTrack(root, track);
+      const file = youtube ? undefined : await validateTrack(root!, track);
       if (this.session !== s || s.generation !== generation) return false;
-      const child = spawn("ffmpeg", ffmpegArgs(file, track.format), { stdio: ["ignore", "pipe", "ignore"] });
+      if(this.options.allowedRoom&&(!s.room||!this.options.allowedRoom(s.room))){this.stop(false);return false;}
+      const args = youtube ? streamFfmpegArgs() : ffmpegArgs(file!, track.format);
+      const child = spawn("ffmpeg", args, { env:mediaEnvironment(), stdio: [youtube?"pipe":"ignore", "pipe", "ignore"] });
       s.child = child;
       const fail = () => {
         if (this.session !== s || s.generation !== generation) return;
@@ -243,7 +278,17 @@ export class MusicVoice {
       };
       child.once("error", fail);
       child.once("exit", code => { if (code !== 0) fail(); });
-      s.player.play(createAudioResource(child.stdout,{inputType:StreamType.OggOpus,metadata:generation}));
+      if(youtube){
+        const fetcher=spawn("yt-dlp",youtubeDlArgs(track),{env:mediaEnvironment(),stdio:["ignore","pipe","ignore"]});
+        s.fetcher=fetcher;
+        fetcher.once("error",fail);
+        fetcher.once("exit", code=>{if(code!==0)fail();});
+        child.stdin!.on("error",fail);
+        fetcher.stdout.on("error",fail);
+        fetcher.stdout.pipe(child.stdin!);
+        s.startup=setTimeout(fail,35_000).unref();
+      }
+      s.player.play(createAudioResource(child.stdout!,{inputType:StreamType.OggOpus,metadata:generation}));
       return true;
     } catch {
       if (this.session === s && s.generation === generation) {
