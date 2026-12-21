@@ -1,24 +1,48 @@
 import {describe,expect,test} from "bun:test";
+import {Database} from "bun:sqlite";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import { Rules, mayConfigure } from "../../src/autoresponse";
 describe("autoresponse",()=>{
   test("exact trimmed case insensitive, guild-isolated and CRUD",()=>{
     const r=new Rules(":memory:");
-    r.add("a","Hello","hi");r.add("b","hello","bye");
-    expect(r.match("a"," HELLO ")).toBe("hi");
+    r.add("a","Hello","Hi");
+    expect(r.list("a")[0]?.trigger).toBe("hello");r.add("b","hello","bye");
+    expect(r.match("a"," HELLO ")).toBe("Hi");
     expect(r.match("b","hello")).toBe("bye");
     expect(r.match("a","hello there")).toBeUndefined();
     expect(r.match("c","hello")).toBeUndefined();
     expect(()=>r.add("a","hello","dup")).toThrow();
     const rule=r.list("a")[0]!;
     expect(()=>r.remove("b",rule.id,rule.revision)).toThrow();
-    r.edit("a",rule.id,rule.revision,"hey","yo");
+    r.edit("a",rule.id,rule.revision,"HeY","Yo");
     expect(r.match("a","hello")).toBeUndefined();
-    expect(r.match("a","hey")).toBe("yo");
+    expect(r.match("a","HEY")).toBe("Yo");
+    expect(r.list("a")[0]?.trigger).toBe("hey");
     expect(()=>r.remove("a",rule.id,rule.revision)).toThrow();
     r.remove("a",rule.id,rule.revision+1);
     expect(r.list("a")).toHaveLength(0);
     expect(r.match("b","hello")).toBe("bye");
     r.close();
+  });
+  test("legacy mixed-case rules migrate once without changing response or guild",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"autoresponse-"));
+    const path=join(dir,"rules.sqlite");
+    try {
+      new Rules(path).close();
+      const db=new Database(path);
+      db.run("INSERT INTO rules(id,guild,trigger,normalized,response,revision) VALUES(?,?,?,?,?,?)",["legacy","a","ÉCHO","écho","Keep CAPS",3]);
+      db.close();
+      const r=new Rules(path);
+      expect(r.list("a")[0]).toEqual({id:"legacy",trigger:"écho",response:"Keep CAPS",revision:4});
+      expect(r.match("a","ÉCHO")).toBe("Keep CAPS");
+      expect(r.match("b","ÉCHO")).toBeUndefined();
+      r.close();
+      const reopened=new Rules(path);
+      expect(reopened.list("a")[0]?.revision).toBe(4);
+      reopened.close();
+    } finally {rmSync(dir,{recursive:true,force:true});}
   });
   test("bounds and authorization",()=>{
     const r=new Rules(":memory:");

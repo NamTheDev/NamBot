@@ -26,7 +26,7 @@ Server administration is performed outside Discord. Retired commands and stale c
 
 ## Autoresponses
 
-Only users in the existing private GUILD_MEMBER_IDS allowlist may configure rules, and only in the actual guild installation. Up to ten rules per guild are stored locally in state/autoresponse-v2.sqlite, with 80-character triggers and 250-character responses. New human messages in ordinary guild text channels match the entire trigger, case-insensitively after trimming. NamBot sends a new message, not a reply; all automatic mentions and link previews are disabled. A two-second guild cooldown prevents floods. DMs, bots, webhooks, system messages and threads are ignored. No incoming messages are stored, logged or fetched from history. Enable Message Content Intent in the Developer Portal and restart if automatic sending is inactive.
+Only users in the existing private GUILD_MEMBER_IDS allowlist may configure rules, and only in the actual guild installation. Up to ten rules per guild are stored locally in state/autoresponse-v2.sqlite, with 80-character triggers and 250-character responses. New human messages in ordinary guild text channels match the entire trigger, case-insensitively after trimming. Triggers are stored and displayed in lowercase, including existing rules; response capitalization remains unchanged. NamBot sends a new message, not a reply; all automatic mentions and link previews are disabled. A two-second guild cooldown prevents floods. DMs, bots, webhooks, system messages and threads are ignored. No incoming messages are stored, logged or fetched from history. Enable Message Content Intent in the Developer Portal and restart if automatic sending is inactive.
 
 ## Presence
 

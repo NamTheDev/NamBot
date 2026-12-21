@@ -19,7 +19,7 @@ export function mayConfigure(user:string, guild:string|null, installation:string
   return !!guild && guild===installation && whitelist.includes(user);
 }
 function validate(trigger:string,response:string) {
-  trigger=trigger.trim(); response=response.trim();
+  trigger=normalize(trigger); response=response.trim();
   if(!trigger || trigger.length>80 || /[\r\n\x00-\x1f]/.test(trigger)) throw Error("Trigger must be 1–80 characters on one line.");
   if(!response || response.length>250 || /[\x00-\x08\x0b-\x1f]/.test(response)) throw Error("Response must be 1–250 characters.");
   return {trigger,response};
@@ -30,6 +30,8 @@ export class Rules {
     if(path!==":memory:") { mkdirSync(dirname(path),{recursive:true,mode:0o700}); closeSync(openSync(path,"a",0o600)); }
     this.db=new Database(path,{create:true,strict:true});
     this.db.exec("CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, guild TEXT NOT NULL, trigger TEXT NOT NULL, normalized TEXT NOT NULL, response TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, UNIQUE(guild,normalized))");
+    // Older versions already saved the JavaScript-normalized match key. Reuse it rather than SQLite lower(), which is ASCII-only.
+    this.db.run("UPDATE rules SET trigger=normalized, revision=revision+1 WHERE trigger<>normalized");
   }
   list(guild:string):Rule[] { return this.db.query<Rule,[string]>("SELECT id,trigger,response,revision FROM rules WHERE guild=? ORDER BY rowid").all(guild); }
   match(guild:string,content:string):string|undefined {
