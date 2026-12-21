@@ -88,7 +88,7 @@ test("panel is public, includes all requested controls, and binds the original a
     const events=await f.hit(mock({kind:"button",customId}));
     expect(events.map(event=>event.kind)).toEqual(["defer","edit","followup","delete"]);
     expect(events[0]?.payload?.flags).toBe(MessageFlags.Ephemeral);
-    expect(events[2]?.payload?.flags).toBe(0);
+    expect(events[2]?.payload?.flags).toEqual([]);
     expect(f.calls).toHaveLength(1);
   } finally { future.mockRestore(); }
 });

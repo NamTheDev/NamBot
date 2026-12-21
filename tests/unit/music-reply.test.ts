@@ -16,7 +16,7 @@ test("a successful music result follows a private acknowledgement with a public 
     channel:{send:async()=>{throw Error("No command result may use channel.send");}},
   } as unknown as Parameters<typeof deliverMusicReply>[0];
   await deliverMusicReply(interaction,reply);
-  expect(sent).toEqual([{content:"Preparing channel response…",allowedMentions:{parse:[]}},{content:undefined,embeds:reply.embeds,files:[cover],allowedMentions:{parse:[]},flags:0},"deleted"]);
+  expect(sent).toEqual([{content:"Preparing channel response…",allowedMentions:{parse:[]}},{content:undefined,embeds:reply.embeds,files:[cover],allowedMentions:{parse:[]},flags:[]},"deleted"]);
 });
 
 test("a private error or non-public result edits the original response only",async()=>{

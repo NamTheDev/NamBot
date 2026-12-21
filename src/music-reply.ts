@@ -33,7 +33,7 @@ export function musicPayload(result: MusicReply, embed = true, attachment = true
 // allow changing the visibility of a deferred original interaction response.
 export async function publishMusicReply(i: ReplyInteraction, payload: InteractionReplyOptions) {
   await i.editReply({content:"Preparing channel response…",allowedMentions:mentions});
-  const message=await i.followUp({...payload,flags:0,allowedMentions:mentions});
+  const message=await i.followUp({...payload,flags:[],allowedMentions:mentions});
   await i.deleteReply().catch(()=>{});
   return message;
 }
