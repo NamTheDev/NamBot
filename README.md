@@ -14,13 +14,16 @@ See [AI_DISCLAIMER.md](AI_DISCLAIMER.md) for the full disclosure.
 
 Run `bun install`, copy `.env.example` to `.env` if absent, and set permissions with `chmod 600 .env`. Fill in the bot token, authorized Discord user ID and target guild ID locally. Never commit `.env`.
 
-Invite the bot with bot and applications.commands scopes. Administrator permission is not required. Enable Message Content Intent for autoresponses; other features continue operating without it. Run `bun run start` to register /music, /help and /autoresponse globally for guild installations. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for autoresponse configuration (including the owner).
+Invite the bot with bot and applications.commands scopes. Administrator permission is not required. Enable Message Content Intent for autoresponses; other features continue operating without it. Run `bun run start` to register /music, /help, /autoresponse and /afk globally for guild installations. Optionally configure GUILD_MEMBER_IDS as a comma-separated private allowlist for autoresponse configuration (including the owner).
 
 ## Commands
 
 - `/help`: display the command guide privately for all users in every installed guild.
 - `/music`: private music dashboard and successful results in any guild where NamBot is installed.
 - `/autoresponse`: private dashboard for that server’s independent text triggers; configuration remains allowlisted.
+- `/afk`: toggle personal AFK status in this guild; private success/error responses.
+
+AFK status persists until the user runs /afk again. Direct user mentions in ordinary guild text channels receive one reply identifying AFK members, without mention notifications. A two-second guild cooldown limits spam. No message content or history is stored or fetched. Reply delivery requires View Channel, Send Messages and Read Message History; permissions are not granted automatically. Guild Messages intent powers AFK even when Message Content Intent is unavailable.
 
 Server administration is performed outside Discord. Retired commands and stale controls are rejected. YouTube Music playback notices appear only in the active voice channel's chat. Local library playback is retired.
 
