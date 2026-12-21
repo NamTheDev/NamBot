@@ -3,7 +3,7 @@ import {Database} from "bun:sqlite";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import { ChannelType, MessageFlags, type Message } from "discord.js";
+import { ChannelType, MessageFlags, type Message, type ChatInputCommandInteraction } from "discord.js";
 import { Autoresponse, Rules, mayConfigure } from "../../src/autoresponse";
 describe("autoresponse",()=>{
   test("exact trimmed case insensitive, guild-isolated and CRUD",()=>{
@@ -58,6 +58,25 @@ describe("autoresponse",()=>{
       await runtime.onMessage(message);
       await runtime.onMessage(message);
       expect(sent).toEqual([{content:response,allowedMentions:{parse:["users"],repliedUser:false},flags:MessageFlags.SuppressEmbeds}]);
+    } finally {rules.close();}
+  });
+  test("dashboard is public for whitelist; authorization denials remain private",async()=>{
+    const rules=new Rules(":memory:");
+    rules.add("a","hello","hi");
+    const runtime=new Autoresponse(rules,["nam","friend"],true);
+    const replies: any[]=[];
+    const input=(id:string)=>({guildId:"a",user:{id},authorizingIntegrationOwners:{0:"a"},
+      isChatInputCommand:()=>true,reply:async(payload:unknown)=>{replies.push(payload);}} as unknown as ChatInputCommandInteraction);
+    try {
+      await runtime.handle(input("nam"));
+      expect(replies[0].flags).toBeUndefined();
+      expect(replies[0].embeds[0].toJSON().description).toContain("hello");
+      expect(replies[0].allowedMentions.parse).toEqual([]);
+      await runtime.handle(input("friend"));
+      expect(replies[1].flags).toBeUndefined();
+      await runtime.handle(input("other"));
+      expect(replies[2].flags).toBe(MessageFlags.Ephemeral);
+      expect(replies[2].embeds[0].toJSON().description).toBe("Not authorized.");
     } finally {rules.close();}
   });
   test("bounds and authorization",()=>{
