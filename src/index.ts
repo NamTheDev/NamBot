@@ -74,7 +74,7 @@ client.once(Events.ClientReady, async c=>{
       if(!["music","autoresponse"].includes(command.name)||command.type!==ApplicationCommandType.ChatInput)await command.delete();
     }
     await app.commands.create(new SlashCommandBuilder().setName("music")
-      .setDescription("Open your private music dashboard")
+      .setDescription("Open your public music dashboard")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
     await app.commands.create(new SlashCommandBuilder().setName("autoresponse").setDescription("Manage this server’s autoresponses")
       .setIntegrationTypes(ApplicationIntegrationType.GuildInstall).setContexts(InteractionContextType.Guild).toJSON());
@@ -94,8 +94,8 @@ client.once(Events.ClientReady, async c=>{
     log("info", "ready", {scope:"guild music and autoresponse; archive help; message content "+(messageContentEnabled?"enabled":"disabled")});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
-const help = "**/help** — Show this guide. Replies are private.";
-const privateGuildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses.";
+const help = "**/help** — Show this guide in the channel.";
+const guildHelp = "\n**/music** — Open the public dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));});
@@ -143,13 +143,12 @@ client.on(Events.InteractionCreate, async i=>{
   const started = performance.now();
   const command = i.commandName;
   try {
-    await i.deferReply({flags:MessageFlags.Ephemeral});
-    const result = help+privateGuildHelp;
-    await i.editReply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
+    const result = help+guildHelp;
+    await i.reply({embeds:[new EmbedBuilder().setTitle("NamBot guide").setDescription(result).setColor(0xb4befe)],allowedMentions:mentions});
     log("info", "command_completed", {command, duration_ms: Math.round(performance.now()-started)});
   } catch {
     log("error", "command_failed", {command, duration_ms: Math.round(performance.now()-started)});
-    if(i.deferred) await i.editReply("Command failed. Check the server locally.").catch(()=>{});
+    if(!i.replied&&!i.deferred) await i.reply(privateReply("Command failed. Check the server locally.")).catch(()=>{});
   }
 });
 client.on(Events.VoiceStateUpdate, (_oldState, state) => {
