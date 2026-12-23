@@ -1,5 +1,5 @@
 import {expect,test} from "bun:test";
-import {CommandPolicy,MaintenancePolicy,MinecraftPolicy,MusicPolicy,PresencePolicy,actor,bit,permits} from "../../src/policy/decisions";
+import {CommandPolicy,MinecraftPolicy,MusicPolicy,PresencePolicy,actor,bit,permits} from "../../src/policy/decisions";
 import {authorized} from "../../src/auth";
 import {Cooldowns} from "../../src/cooldown";
 import {RevealStore} from "../../src/reveal";
@@ -50,15 +50,7 @@ test("TypeScript preserves container and music routing priorities",()=>{
     expect(MusicPolicy.music_access(bit(guild),bit(configured)).$).toBe(!guild?"WrongGuild":!configured?"NoLibrary":"MusicReady");
 });
 
-test("TypeScript preserves maintenance admission, notice destinations and fixed timing",()=>{
-  for(const confirmed of booleans) for(const busy of booleans)
-    expect(MaintenancePolicy.update_entry(bit(confirmed),bit(busy)).$).toBe(!confirmed?"Unconfirmed":busy?"UpdateBusy":"CanCheckUpdate");
-  for(const expired of booleans) for(const changed of booleans)
-    expect(MaintenancePolicy.startup_notice(bit(expired),bit(changed)).$).toBe(expired?"DropMarker":changed?"DeliverNotice":"KeepMarker");
-  for(const channel of booleans) for(const guild of booleans) for(const text of booleans)
-    expect(permits(MaintenancePolicy.destination(bit(channel),bit(guild),bit(text)))).toBe(channel&&guild&&text);
-  for(const service of booleans) for(const outcome of booleans) for(const operation of booleans) for(const reason of booleans)
-    expect(permits(MaintenancePolicy.report_input(bit(service),bit(outcome),bit(operation),bit(reason)))).toBe(service&&outcome&&operation&&reason);
+test("TypeScript preserves cooldown and presence timing",()=>{
   for(const [command,ms] of [["MinecraftCommand",10000],["StatusCommand",5000],["OtherCommand",1000]] as const)
     expect(CommandPolicy.cooldown_ms({$:command})).toBe(ms);
   for(let rank=0;rank<20;rank++) for(const skip of booleans)

@@ -2,7 +2,6 @@ import { guildMembers, publicHelpAllowed } from "./auth";
 import { Autoresponse, Rules, PREFIX } from "./autoresponse";
 import { Afk, AfkStore, afkCommand, afkReply, AFK_BUTTON_PREFIX } from "./afk";
 import { isFormerOwnerCommand, isOwnerControl, privateReply } from "./owner-commands";
-import { bootCompletionNotice, consumeStartupNotice, formatSystemOperation } from "./update-server";
 import { loadConfig } from "./config";
 import { musicCommand } from "./music-command";
 import { MusicRuntime } from "./music-runtime";
@@ -10,12 +9,11 @@ import { LastFm, LASTFM_PREFIX } from "./lastfm";
 import { Cooldowns } from "./cooldown";
 import { codePresence, nextActivity } from "./presence";
 import { log } from "./logger";
-import { ChannelType, PermissionFlagsBits, ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
+import { ApplicationCommandType, ApplicationIntegrationType, Client, EmbedBuilder, Events, GatewayIntentBits, InteractionContextType, MessageFlags, Options, SlashCommandBuilder } from "discord.js";
 const token = Bun.env.DISCORD_TOKEN;
 const { OWNER_ID: owner, GUILD_ID: guild } = await loadConfig();
 if (!token) { log("error", "configuration_invalid"); throw new Error("Configure DISCORD_TOKEN."); }
 const members=guildMembers(owner,Bun.env.GUILD_MEMBER_IDS);
-const updateChannelId = Bun.env.SERVER_UPDATE_CHANNEL_ID;
 const retiredCommands = new Set(["owner","status","voice-suggestions"]);
 
 let activity: string = nextActivity();
@@ -44,32 +42,6 @@ function rotatePresence() {
   client.user.setPresence(codePresence(activity));
   log("info","presence_updated",{ activity });
 }
-const noticeMentions = {parse: [] as []};
-async function updateChannel() {
-  if (!updateChannelId || !client.user) throw new Error("Maintenance channel unavailable.");
-  const channel = await client.channels.fetch(updateChannelId);
-  if (!channel || channel.type !== ChannelType.GuildText || channel.guildId !== guild ||
-      !channel.permissionsFor(client.user)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
-    throw new Error("Maintenance channel unavailable.");
-  }
-  return channel;
-}
-
-let checkingStartup = false;
-async function checkStartupNotice() {
-  if (checkingStartup || !client.isReady() || !updateChannelId) return;
-  checkingStartup = true;
-  try {
-    await consumeStartupNotice(async (message,nonce)=>{
-      const channel = await updateChannel();
-      await channel.send({content:formatSystemOperation(message),nonce,enforceNonce:true,allowedMentions:noticeMentions});
-      await channel.send({content:formatSystemOperation(bootCompletionNotice),nonce:nonce.slice(0,22)+"-ok",enforceNonce:true,allowedMentions:noticeMentions});
-    });
-  } catch { log("warn","maintenance_startup_notice_failed"); }
-  finally { checkingStartup = false; }
-}
-const startupTimer = setInterval(()=>void checkStartupNotice(),60_000);
-startupTimer.unref();
 const presenceTimer = setInterval(rotatePresence, 15*1000);
 presenceTimer.unref();
 client.once(Events.ClientReady, async c=>{
@@ -97,7 +69,6 @@ client.once(Events.ClientReady, async c=>{
         log("info","retired_guild_command_removed",{command:command.name});
       }
     }
-    void checkStartupNotice();
     rotatePresence();
     log("info", "ready", {scope:"guild music, autoresponse, help and afk; message content "+(messageContentEnabled?"enabled":"disabled")});
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }

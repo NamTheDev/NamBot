@@ -27,17 +27,6 @@ export const CommandPolicy = {
     command.$ === "MinecraftCommand" ? 10000 : command.$ === "StatusCommand" ? 5000 : 1000,
 };
 
-export const MaintenancePolicy = {
-  update_entry: (confirmed: Bit, busy: Bit) =>
-    result(!yes(confirmed) ? "Unconfirmed" : yes(busy) ? "UpdateBusy" : "CanCheckUpdate"),
-  startup_notice: (expired: Bit, changedBoot: Bit) =>
-    result(yes(expired) ? "DropMarker" : yes(changedBoot) ? "DeliverNotice" : "KeepMarker"),
-  destination: (sameChannel: Bit, sameGuild: Bit, guildText: Bit) =>
-    access(yes(sameChannel) && yes(sameGuild) && yes(guildText)),
-  report_input: (service: Bit, outcome: Bit, operation: Bit, reasonAllowed: Bit) =>
-    access(yes(service) && yes(outcome) && yes(operation) && yes(reasonAllowed)),
-};
-
 export const MinecraftPolicy = {
   minecraft: (state: Container) =>
     result(state.$ === "Running" ? "StopContainer" : state.$ === "Stopped" ? "StartContainer" : "LeaveContainer"),
