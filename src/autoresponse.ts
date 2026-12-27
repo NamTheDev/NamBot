@@ -13,6 +13,17 @@ export const PREFIX = "autoresponse:";
 type Rule = { id:string; trigger:string; response:string; revision:number };
 type Interaction = ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 const normalize = (s:string) => s.trim().toLowerCase();
+// Match a literal trigger with Unicode-aware word boundaries, not substrings of words.
+const startsWithWord = /^[\p{L}\p{M}\p{N}\p{Pc}]/u;
+const endsWithWord = /[\p{L}\p{M}\p{N}\p{Pc}]$/u;
+function containsTrigger(content:string,trigger:string) {
+  if(!trigger) return false;
+  for(let start=content.indexOf(trigger);start!==-1;start=content.indexOf(trigger,start+1)){
+    const end=start+trigger.length;
+    if(!endsWithWord.test(content.slice(0,start))&&!startsWithWord.test(content.slice(end))) return true;
+  }
+  return false;
+}
 const mentions = { parse: [] as [], repliedUser:false };
 const colors = { main:0xffffff, secondary:0x000000, success:0x2ecc71, error:0xe74c3c };
 export function mayConfigure(user:string, guild:string|null, installation:string|undefined, whitelist:readonly string[]) {
@@ -36,7 +47,9 @@ export class Rules {
   list(guild:string):Rule[] { return this.db.query<Rule,[string]>("SELECT id,trigger,response,revision FROM rules WHERE guild=? ORDER BY rowid").all(guild); }
   match(guild:string,content:string):string|undefined {
     if(content.length>1000) return;
-    return this.db.query<{response:string},[string,string]>("SELECT response FROM rules WHERE guild=? AND normalized=?").get(guild,normalize(content))?.response;
+    const message=normalize(content);
+    // Keep one response per message; prefer the most specific (longest) matching trigger.
+    return this.list(guild).sort((a,b)=>b.trigger.length-a.trigger.length).find(r=>containsTrigger(message,r.trigger))?.response;
   }
   add(guild:string,trigger:string,response:string) {
     const v=validate(trigger,response);

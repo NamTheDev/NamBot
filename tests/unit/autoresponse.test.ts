@@ -6,13 +6,14 @@ import {join} from "node:path";
 import { ChannelType, MessageFlags, type Message, type ChatInputCommandInteraction } from "discord.js";
 import { Autoresponse, Rules, mayConfigure } from "../../src/autoresponse";
 describe("autoresponse",()=>{
-  test("exact trimmed case insensitive, guild-isolated and CRUD",()=>{
+  test("trimmed case insensitive, guild-isolated and CRUD",()=>{
     const r=new Rules(":memory:");
     r.add("a","Hello","Hi");
     expect(r.list("a")[0]?.trigger).toBe("hello");r.add("b","hello","bye");
     expect(r.match("a"," HELLO ")).toBe("Hi");
     expect(r.match("b","hello")).toBe("bye");
-    expect(r.match("a","hello there")).toBeUndefined();
+    expect(r.match("a","hello there")).toBe("Hi");
+    expect(r.match("a","hellohello")).toBeUndefined();
     expect(r.match("c","hello")).toBeUndefined();
     expect(()=>r.add("a","hello","dup")).toThrow();
     const rule=r.list("a")[0]!;
@@ -26,6 +27,23 @@ describe("autoresponse",()=>{
     expect(r.list("a")).toHaveLength(0);
     expect(r.match("b","hello")).toBe("bye");
     r.close();
+  });
+  test("whole word or phrase matching anywhere, including Unicode and punctuation",()=>{
+    const r=new Rules(":memory:");
+    try {
+      r.add("a","Blue","color");
+      for(const message of ["Blue","Blue hi","Hi blue hi","BLUE!","hi,blue","(blue)","blue-blue","bluehiblue blue"])
+        expect(r.match("a",message)).toBe("color");
+      for(const message of ["Bluehiblue","blues","aBlue","blue2","blue_thing","éblue","blueé","blue\u0301"])
+        expect(r.match("a",message)).toBeUndefined();
+      r.add("a","blue hi","phrase");
+      expect(r.match("a","well blue hi there")).toBe("phrase");
+      expect(r.match("a","blue hi")).toBe("phrase");
+      expect(r.match("a","blue high")).toBe("color");
+      r.add("a","c++","literal");
+      expect(r.match("a","try c++!")).toBe("literal");
+      expect(r.match("a","try ccc!")).toBeUndefined();
+    } finally {r.close();}
   });
   test("legacy mixed-case rules migrate once without changing response or guild",()=>{
     const dir=mkdtempSync(join(tmpdir(),"autoresponse-"));
@@ -50,7 +68,7 @@ describe("autoresponse",()=>{
     const response="Hello <@123456789012345678> <@&123456789012345679> @everyone @here";
     rules.add("a","hello",response);
     const sent:unknown[]=[];
-    const message={guildId:"a",author:{bot:false},webhookId:null,system:false,content:"HELLO",
+    const message={guildId:"a",author:{bot:false},webhookId:null,system:false,content:"HELLO there",
       guild:{members:{me:{}}},channel:{type:ChannelType.GuildText,permissionsFor:()=>({has:()=>true}),
         send:async(payload:unknown)=>{sent.push(payload);}}} as unknown as Message;
     const runtime=new Autoresponse(rules,["nam"],true);
