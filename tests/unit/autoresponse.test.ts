@@ -57,7 +57,20 @@ describe("autoresponse",()=>{
     try {
       await runtime.onMessage(message);
       await runtime.onMessage(message);
-      expect(sent).toEqual([{content:response,allowedMentions:{parse:["users"],repliedUser:false},flags:MessageFlags.SuppressEmbeds}]);
+      expect(sent).toEqual([{content:response,allowedMentions:{parse:["users"],repliedUser:false}}]);
+    } finally {rules.close();}
+  });
+  test("automatic sends allow GIF and link previews",async()=>{
+    const rules=new Rules(":memory:");
+    const response="https://cdn.discordapp.com/attachments/123/456/image.gif?ex=abc&is=def&hm=xyz";
+    rules.add("a","gif",response);
+    const sent:unknown[]=[];
+    const message={guildId:"a",author:{bot:false},webhookId:null,system:false,content:"GIF",
+      guild:{members:{me:{}}},channel:{type:ChannelType.GuildText,permissionsFor:()=>({has:()=>true}),
+        send:async(payload:unknown)=>{sent.push(payload);}}} as unknown as Message;
+    try {
+      await new Autoresponse(rules,["nam"],true).onMessage(message);
+      expect(sent).toEqual([{content:response,allowedMentions:{parse:["users"],repliedUser:false}}]);
     } finally {rules.close();}
   });
   test("dashboard is private for whitelist; authorization denials remain private",async()=>{
