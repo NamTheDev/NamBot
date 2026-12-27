@@ -74,13 +74,18 @@ client.once(Events.ClientReady, async c=>{
   } catch { log("error", "registration_failed"); client.destroy(); process.exit(1); }
 });
 const help = "**/help** — Show this guide privately.";
-const guildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).\n**/afk** — Open a private AFK dashboard and review recent mentions.";
+const guildHelp = "\n**/music** — Open the private dashboard for YouTube Music playback, search, queue, resume, skip, stop and host transfer.\n**/autoresponse** — Configure this server’s automatic text responses (whitelisted users only).\n**/afk** — Open a private AFK dashboard and review mentions.";
 const cooldowns = new Cooldowns();
 const mentions = {parse: [] as []};
 client.on(Events.MessageCreate,m=>{void autoresponse.onMessage(m).catch(()=>log("warn","autoresponse_failed"));void afk?.onMessage(m).catch(()=>log("warn","afk_notice_failed"));});
 client.on(Events.InteractionCreate, async i=>{
   if(i.isChatInputCommand()&&i.commandName==="afk"){
     if(afk)await afk.handle(i).catch(()=>log("warn","afk_action_failed"));
+    else await i.reply(afkReply("AFK is temporarily unavailable.")).catch(()=>{});
+    return;
+  }
+  if(i.isModalSubmit()&&i.customId.startsWith(AFK_BUTTON_PREFIX)){
+    if(afk)await afk.handleModal(i).catch(()=>log("warn","afk_modal_failed"));
     else await i.reply(afkReply("AFK is temporarily unavailable.")).catch(()=>{});
     return;
   }
